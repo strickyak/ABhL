@@ -3,6 +3,7 @@ func triangle (n) s, i {
 		s = s + i
 		i = i + 1
 	}
+	return s
 }
 
 func putchar ( ch ) {
@@ -31,7 +32,7 @@ var count
 
 func main ( ) {
   while ( count < 10 ) {
-    putnum ( tri ( count ) )
+    putnum ( triangle ( count ) )
     putchar ( 32 )
     count = count + 1
   }

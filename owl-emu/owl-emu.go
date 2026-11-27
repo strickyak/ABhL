@@ -12,6 +12,7 @@ import (
 
 var IPL = flag.String("ipl", "", "filename of bytes for Initial Program Load")
 var EnableDec = flag.Bool("enable-dec", false, "enable the optional DECA and DECW instructions")
+var Trace = flag.Bool("trace", true, "log a trace of every step (including IPL steps); the log can be huge")
 var MAX = flag.Int("max", 0, "Max number of steps to execute, after IPL (nonpositive means MaxInt)")
 
 type ReadArgsWriteExit struct {
@@ -67,6 +68,9 @@ func (term *Terminal) Write(x byte) {
 func main() {
 	log.SetFlags(0) // dont need time and date
 	flag.Parse()
+	if !*Trace {
+		OWL.Log = func(string, ...any) {}
+	}
 
 	vec, err := ioutil.ReadFile(*IPL)
 	if err != nil {

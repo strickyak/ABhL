@@ -166,12 +166,39 @@ Uses the macro-local labels `@ReturnZero`, `@ReturnOne`, `@TryLSB`, and `@End`.
 Clobbers `A`, `W`.  (An earlier version used the nonexistent opcode `jnz`, `ldw @label`
 where `setw @label` was needed, and an unlabeled `jump ReturnZero`.)
 
+## Subtraction, comparisons, and 16-bit tests
+
+These were added for the `cflat` compiler ([../cflat/cflat.go](../cflat/cflat.go)), which
+generates `sub2qqq`, `lt2qqq`, `gt2qqq`, `ge2qqq`, `le2qqq`, `eq2qqq`, `ne2qqq`, and `jz16q`
+for `-`, `<`, `>`, `>=`, `<=`, `==`, `!=`, `if`, and `while`.  All treat the 16-bit numbers
+in `x:x+1`, `y:y+1` as unsigned, and all clobber `A` and `W`.
+
+| Macro | Effect | Tables |
+|-------|--------|--------|
+| `sub2qqq x, y, z` | `z:z+1 = x:x+1 - y:y+1` (mod 65536) | `SubBank`, `LessThanBank` |
+| `gt2qqq x, y, z` | `z+1 = (x > y)`, `z+0 = 0` | `LessThanBank` |
+| `ge2qqq x, y, z` | `z+1 = (x >= y)` | `LessThanBank`, `EqualBank` |
+| `le2qqq x, y, z` | `z+1 = (x <= y)` | `LessThanBank`, `EqualBank` |
+| `eq2qqq x, y, z` | `z+1 = (x == y)` | `EqualBank`, `AndBank` |
+| `ne2qqq x, y, z` | `z+1 = (x != y)` | `EqualBank`, `AndBank` |
+| `not1a` | `A = (A == 0) ? 1 : 0` | `EqualBank` |
+| `jz16q q, dest` | jump to `dest` if the 16-bit number in `q:q+1` is zero | none |
+
+`sub2qqq` subtracts the bytes with `SubBank` (`_H_ - _L_`), then takes the borrow of the low
+bytes from `LessThanBank` (1 if `x.lsb < y.lsb`) and subtracts it from the high byte with
+`SubBank` again, so it has no branches.  `eq2qqq` and `ne2qqq` use `qz+1` as a temporary, so
+`qz` may be the same as `qx` or `qy` but must not partly overlap them.  `lt2qqq` (above) is the basis
+of `gt`, `ge`, and `le` (swapping operands, or inverting the result with `not1a`).
+
+`SubBank` is a bank in `lib2.owl` (`BANK (_H_-_L_)`, added for `sub2qqq`).
+
 ## Summary of status
 
 All the macros assemble and work.  `q0`-`q15` and the macros are exercised
 by [lib1_test.go](../lib1_test.go), which assembles `lib1.owl` and `lib2.owl`, runs
-`add1m`, `add2qqq`, `add3qqq`, `lt2qqq`, and `stw`/`ldw` in the emulator on 3000
-randomized (edge-biased) inputs, and checks the results.  Run it with `go test .`.
+`add1m`, `add2qqq`, `add3qqq`, `lt2qqq`, the new subtraction and comparison macros,
+`jz16q`, `not1a`, and `stw`/`ldw` in the emulator on edge cases and thousands of
+randomized inputs, and checks the results.  Run it with `go test .`.
 
 | Macros | Needs `lib2.owl` tables |
 |--------|-------------------------|
@@ -179,6 +206,7 @@ randomized (edge-biased) inputs, and checks the results.  Run it with `go test .
 | `dec1a`, `decrement1q_bnz`, `decrement1m_bnz` | `DecRow` (in `RowsBank`) |
 | `fetch1a/store1a`, `fetch1q/store1q`, `fetch2q/store2q`, `fetch3q/store3q`, `increment1m` | no |
 | `add1m`, `add2qqq`, `add3qqq` | `AddBank` (and `CarrySub1Bank` for the 2 and 3 byte forms) |
+| `sub2qqq`, `gt2qqq`, `ge2qqq`, `le2qqq`, `eq2qqq`, `ne2qqq`, `not1a` | see the table above |
 | `lt2qqq` | `LessThanBank`, `EqualBank` |
 
 The `lib2.owl` banks are numbered by the assembler, and a label like `AddBank`

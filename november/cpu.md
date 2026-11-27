@@ -265,7 +265,9 @@ program.  After that, normal fetch/execute (`Steps`) takes over.
 
 `Log` (default `log.Printf`) traces each step: `pc`, `t`, `m`, `imm`,
 then a one-line disassembly of the action, then `a`, `W`, and the first
-16 bytes of RAM (the quick registers).
+16 bytes of RAM (the quick registers).  The `owl-emu` command
+logs this trace by default (to stderr); programs that need big tables from `lib2.owl`
+produce hundreds of megabytes of trace during IPL, so use `owl-emu -trace=false` to turn it off.
 
 ## Differences from architecture.md
 

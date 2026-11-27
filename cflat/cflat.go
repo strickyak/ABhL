@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -70,11 +71,8 @@ type Parser struct {
 
 	// Code Generation
 	w      io.Writer
-	qsp    quick // Quick Stack Pointer
 	serial uint
 }
-
-type quick int // An index into pairs of H,L quick registers, or a stack level.
 
 var Lexers = []struct {
 	typ     int
@@ -123,18 +121,18 @@ type Expr struct {
 	op   string
 }
 
-func (par *Parser) QPop() {
-	par.qsp -= 2
-	if par.qsp < 0 {
-		par.Fail("Quick Stack Underflow")
+// PortReg returns the register name ("e", "f", or "g") if name is one of the
+// pseudo-variables PortE, PortF, or PortG, which read and write the I/O ports.
+func PortReg(name string) string {
+	switch name {
+	case "PortE":
+		return "e"
+	case "PortF":
+		return "f"
+	case "PortG":
+		return "g"
 	}
-}
-func (par *Parser) QPush() quick {
-	par.qsp += 2
-	if par.qsp > 16 {
-		par.Fail("Quick Stack Overflow")
-	}
-	return par.qsp - 2
+	return ""
 }
 
 func (par *Parser) VarNameOfExpr(fn *Func, ex *Expr) string {
@@ -150,186 +148,150 @@ func (par *Parser) VarName(fn *Func, name string) string {
 	return name
 }
 
-func (par *Parser) EvaluateExpr(fn *Func, ex *Expr) quick {
+// Temp returns the label of the 2-byte static temporary that holds the value at
+// the given expression level in function fn.  Level 0 is the bottom of the
+// expression stack.  The compiler always knows the level of each subexpression,
+// so there is no stack pointer: a subexpression at level L leaves its value in
+// temporary L, and uses only temporaries L and above.  Every statement starts at
+// level 0, so statements share the same temporaries.  The function remembers how
+// many temporaries it needs, and they are allocated statically.
+func (par *Parser) Temp(fn *Func, level int) string {
+	if level+1 > fn.ntemps {
+		fn.ntemps = level + 1
+	}
+	return Fmt("%s.tmp.%d", fn.id, level)
+}
+
+// Quick registers are used only briefly, within the code for a single operation,
+// never to hold a value while other expressions (which might call functions) are
+// evaluated.  Operations load their operands from temporaries into these quick
+// registers (each is a big-endian pair), and store the result back to a temporary.
+const (
+	qLeft   = 0 // q0:q1
+	qRight  = 2 // q2:q3
+	qResult = 4 // q4:q5
+)
+
+// binopMacros are the lib1.owl macros that implement the binary operators.
+var binopMacros = map[string]string{
+	"+": "add2qqq", "-": "sub2qqq",
+	"<": "lt2qqq", ">": "gt2qqq", ">=": "ge2qqq", "<=": "le2qqq",
+	"==": "eq2qqq", "!=": "ne2qqq",
+}
+
+// EvaluateExpr generates code that leaves the 16-bit value of ex in the
+// temporary for the given level.
+func (par *Parser) EvaluateExpr(fn *Func, ex *Expr, level int) {
 	pf := func(f string, args ...any) {
 		fmt.Fprintf(par.w, f+"\n", args...)
 	}
-
-	// Create a new stack slot for the result.
-	q := par.QPush()
-
-	pf("; q=%d EvaluateExpr(%#v)", q, *ex)
+	dst := par.Temp(fn, level)
 
 	if ex.konst != nil {
-		pf("; place konst to q%d", q)
+		pf("; level %d: constant $%x", level, *ex.konst)
 		pf("  setw $%x", *ex.konst)
-		pf("  sthl q%d", q)
+		pf("  sthl q%d", qLeft)
+		pf("  store2q q%d, %s", qLeft, dst)
+		pf("")
+	} else if ex.vari != "" && PortReg(ex.vari) != "" {
+		pf("; level %d: read pseudo-variable %q", level, ex.vari)
+		pf("  mv %s,a", PortReg(ex.vari))
+		pf("  sta q%d ; LO part only", qLeft+1)
+		pf("  seta 0")
+		pf("  sta q%d ; HI part is 0", qLeft)
+		pf("  store2q q%d, %s", qLeft, dst)
 		pf("")
 	} else if ex.vari != "" {
-		name := ex.vari
-		if Contains(fn.args, name) || Contains(fn.locals, name) {
-			name = Fmt("%s.var.%s", fn.id, name)
-		}
-
-		pf("; fetch variable %q to q%d", name, q)
-		pf("  setw %s ; point to variable", name)
-		pf("  mv m,a  ; fetch HI part")
-		pf("  sta q%d", q)
-		pf("  incw")
-		pf("  mv m,a  ; fetch LO part")
-		pf("  sta q%d", q+1)
+		name := par.VarName(fn, ex.vari)
+		pf("; level %d: fetch variable %q", level, name)
+		pf("  fetch2q q%d, %s", qLeft, name)
+		pf("  store2q q%d, %s", qLeft, dst)
 		pf("")
 	} else {
 		switch ex.op {
 		case "":
-			par.EvaluateExpr(fn, ex.subj)
-/*
-		case "++":
-			// TODO: make statements out of ++, not expr.
-			varName := par.VarNameOfExpr(fn, ex.subj)
-
-			pf("  setw %s", varName)
-			pf("  mv m,a")
-			pf("  incw")
-			pf("  mv m,l")
-			pf("  mv a,h")
-			pf("  incw")
-			pf("  sthl q%d", q)
-			pf("  setw %s", varName)
-			pf("  lda q%d", q)
-			pf("mv a,m")
-			pf("  incw")
-			pf("  lda q%d", q+1)
-			pf("mv a,m")
-			pf(";")
-
-		case "--":
-			varName := par.VarNameOfExpr(fn, ex.subj)
-
-			pf("  setw %s", varName)
-			pf("  mv m,a")
-			pf("  incw")
-			pf("  mv m,l")
-			pf("  mv a,h")
-			pf("  decw")
-			pf("  sthl q%d", q)
-			pf("  setw %s", varName)
-			pf("  lda q%d", q)
-			pf("mv a,m")
-			pf("  incw")
-			pf("  lda q%d", q+1)
-			pf("mv a,m")
-			pf(";")
-*/
-		case "<":
-			q1 := par.EvaluateExpr(fn, ex.subj)
-			q2 := par.EvaluateExpr(fn, ex.args[0])
-
-			pf("  lt2qqq q%d,q%d,q%d", q1, q2, q)
-
-			par.QPop()
-			par.QPop()
-		case ">":
-			q1 := par.EvaluateExpr(fn, ex.subj)
-			q2 := par.EvaluateExpr(fn, ex.args[0])
-
-			pf("  gt2qqq q%d,q%d,q%d", q1, q2, q)
-
-			par.QPop()
-			par.QPop()
-		case ">=":
-			q1 := par.EvaluateExpr(fn, ex.subj)
-			q2 := par.EvaluateExpr(fn, ex.args[0])
-
-			pf("  ge2qqq q%d,q%d,q%d", q1, q2, q)
-
-			par.QPop()
-			par.QPop()
-		case "+":
-			q1 := par.EvaluateExpr(fn, ex.subj)
-			q2 := par.EvaluateExpr(fn, ex.args[0])
-
-			pf("  add2qqq q%d,q%d,q%d", q1, q2, q)
-
-			par.QPop()
-			par.QPop()
+			par.EvaluateExpr(fn, ex.subj, level)
 		case "call":
-			subj := ex.subj
-			callname := subj.vari // called function name
-			pf("; Going to call function %q", callname)
-			switch callname {
-			// Special predefined "functions"
-			case "WritePortF":
-				qa := par.EvaluateExpr(fn, ex.args[0])
-				pf("  lda q%d ; get LOW part only", qa+1)
-				pf("  mv a,f  ; WritePortF")
-				par.QPop()
-			case "WritePortG":
-				qa := par.EvaluateExpr(fn, ex.args[0])
-				pf("  lda q%d ; get LOW part only", qa+1)
-				pf("  mv a,g  ; WritePortG")
-				par.QPop()
-			case "":
-				par.Fail("Function call needs function name: %#v", ex)
-			default:
-				called, ok := par.funcs[callname]
-				if !ok {
-					par.Fail("Function call to unknown function %q: %#v", callname, ex)
-				}
-				if len(called.args) != len(ex.args) {
-					par.Fail("Function %q takes %d args, but calling with %d args",
-						callname, len(called.args), len(ex.args))
-				}
-				for i, arg := range ex.args {
-					formal := called.args[i]
-					varName := Fmt("%s.var.%s", callname, formal)
-					qi := par.EvaluateExpr(fn, arg)
-					pf("; setting formal param of called %q arg #%d %q from expr %#v",
-						callname, i, formal, arg)
-					pf("  setw %s", varName)
-					pf("  lda q%d ; Hi part", qi)
-					pf("  mv a,m")
-					pf("  incw")
-					pf("  lda q%d ; LO part", qi+1)
-					pf("  mv a,m")
-					pf("")
-					par.QPop()
-				}
-				par.serial++
-				serial := par.serial
-
-				pf("  setw %s.retsetb+1 ; set return location by modifying code", callname)
-				pf("  lda B(return.%d)", serial)
-				pf("  mv a,m")
-
-				pf("  setw %s.retseth+1 ; set return location by modifying code", callname)
-				pf("  lda H(return.%d)", serial)
-				pf("  mv a,m")
-
-				pf("  setw %s.retsetl+1 ; set return location by modifying code", callname)
-				pf("  lda L(return.%d)", serial)
-				pf("  mv a,m")
-
-				pf("  setw %s.entry ; call the function", callname)
-				pf("  jmp")
-				pf("return.%d:", serial)
-
-				pf("  setw %s.retval ; copy return value to quick %d", callname, q)
-				pf("  mv m,a")
-				pf("  sta q%d ; HI part of retval", q)
-				pf("  incw")
-				pf("  mv m,a")
-				pf("  sta q%d ; LO part of retval", q+1)
-				pf("")
-				pf("")
-			}
-
+			par.EvaluateCall(fn, ex, level)
 		default:
-			panic(ex.op)
+			macro, ok := binopMacros[ex.op]
+			if !ok {
+				panic(par.Fail("unknown operator %q", ex.op))
+			}
+			// The left operand is evaluated at this level, and the right operand,
+			// which needs the left value kept, one level higher.
+			par.EvaluateExpr(fn, ex.subj, level)
+			par.EvaluateExpr(fn, ex.args[0], level+1)
+			pf("; level %d: operator %q", level, ex.op)
+			pf("  fetch2q q%d, %s", qLeft, dst)
+			pf("  fetch2q q%d, %s", qRight, par.Temp(fn, level+1))
+			pf("  %s q%d,q%d,q%d", macro, qLeft, qRight, qResult)
+			pf("  store2q q%d, %s", qResult, dst)
+			pf("")
+		}
+	}
+}
+
+// EvaluateCall generates a function call, leaving the result in the temporary for level.
+func (par *Parser) EvaluateCall(fn *Func, ex *Expr, level int) {
+	pf := func(f string, args ...any) {
+		fmt.Fprintf(par.w, f+"\n", args...)
+	}
+	dst := par.Temp(fn, level)
+	callname := ex.subj.vari // called function name
+	pf("; level %d: call function %q", level, callname)
+
+	switch callname {
+	// Special predefined "functions"
+	case "WritePortE", "WritePortF", "WritePortG":
+		reg := PortReg("Port" + callname[len("WritePort"):])
+		par.EvaluateExpr(fn, ex.args[0], level)
+		pf("  fetch1a %s+1 ; get LOW part only", dst)
+		pf("  mv a,%s  ; %s", reg, callname)
+	case "":
+		par.Fail("Function call needs function name: %#v", ex)
+	default:
+		called, ok := par.funcs[callname]
+		if !ok {
+			par.Fail("Function call to unknown function %q: %#v", callname, ex)
+		}
+		if len(called.args) != len(ex.args) {
+			par.Fail("Function %q takes %d args, but calling with %d args",
+				callname, len(called.args), len(ex.args))
+		}
+		// Evaluate every argument first, each at its own level, so that a call
+		// in a later argument cannot overwrite the formal parameters of an earlier one.
+		for i, arg := range ex.args {
+			par.EvaluateExpr(fn, arg, level+i)
+		}
+		for i, formal := range called.args {
+			pf("; set formal param %q of %q from level %d", formal, callname, level+i)
+			pf("  fetch2q q%d, %s", qLeft, par.Temp(fn, level+i))
+			pf("  store2q q%d, %s.var.%s", qLeft, callname, formal)
 		}
 
+		par.serial++
+		serial := par.serial
+
+		pf("  setw %s.retsetb+1 ; set return location by modifying code", callname)
+		pf("  seta B(return.%d)", serial)
+		pf("  mv a,m")
+
+		pf("  setw %s.retseth+1 ; set return location by modifying code", callname)
+		pf("  seta H(return.%d)", serial)
+		pf("  mv a,m")
+
+		pf("  setw %s.retsetl+1 ; set return location by modifying code", callname)
+		pf("  seta L(return.%d)", serial)
+		pf("  mv a,m")
+
+		pf("  jump %s.entry ; call the function", callname)
+		pf("return.%d:", serial)
+
+		pf("  fetch2q q%d, %s.retval ; copy return value to level %d", qLeft, callname, level)
+		pf("  store2q q%d, %s", qLeft, dst)
 	}
-	return q
+	pf("")
 }
 
 type Stmt struct {
@@ -346,6 +308,8 @@ type Func struct {
 	args   []string
 	locals []string
 	body   []*Stmt
+
+	ntemps int // number of static temporaries (expression levels) used
 }
 
 func (par *Parser) DefineFunc(id string) {
@@ -501,8 +465,8 @@ func (par *Parser) ParseCallX(fn *Func) *Expr {
 
 func (par *Parser) ParseProductX(fn *Func) *Expr {
 	x := par.ParseCallX(fn)
-	op := par.tok
 	for {
+		op := par.tok
 	SWITCH:
 		switch par.tok {
 		case "*":
@@ -526,8 +490,8 @@ func (par *Parser) ParseProductX(fn *Func) *Expr {
 
 func (par *Parser) ParseSumX(fn *Func) *Expr {
 	x := par.ParseProductX(fn)
-	op := par.tok
 	for {
+		op := par.tok
 	SWITCH:
 		switch par.tok {
 		case "+":
@@ -712,8 +676,7 @@ func (par *Parser) TakeEnder() {
 		par.Take(";")
 		return
 	case "}":
-		par.Take("}")
-		return
+		return // The close bracket ends the block, so it is left for the block to take.
 	}
 	par.Fail("Expected end of statement (semicolon, newline, or close bracket), but got %q", par.tok)
 }
@@ -751,7 +714,7 @@ func (par *Parser) GenerateHeader() {
 	pf(";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;")
 	pf("")
 	pf(";;; GenerateHeader [[[")
-	pf("RowsBank BANK")
+	// RowsBank is defined by lib2.owl, which must be assembled before this module.
 	pf("  org $100")
 	pf(";;; GenerateHeader ]]]")
 	pf("")
@@ -778,15 +741,53 @@ func (par *Parser) GenerateStart() {
 			vari: "main",
 		},
 	}
-	q := par.EvaluateExpr(startFn, callMain)
-	pf("  seta q%d  ; LO byte of result of main", q+1)
+	par.EvaluateExpr(startFn, callMain, 0)
+	pf("  fetch1a %s+1  ; LO byte of result of main", par.Temp(startFn, 0))
 	pf("  mv a,g    ; exit the program")
 	pf("Fin  FCB 0  ; The end.")
+	for i := 0; i < startFn.ntemps; i++ {
+		pf("%s.tmp.%d  RMB 2 ; temporary at expression level %d", startFn.id, i, i)
+	}
 	pf("")
 	pf(";;; GenerateStart ]]]")
 	pf(";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;")
 	pf("")
 }
+
+// GenerateFunctionCode generates the code (but not the data) of a function.
+func (par *Parser) GenerateFunctionCode(fn *Func) {
+	pf := func(f string, args ...any) {
+		fmt.Fprintf(par.w, f+"\n", args...)
+	}
+	id := fn.id
+	pf(";")
+	pf(";")
+	pf("%s.entry:", id)
+	pf(";")
+	pf("  seta 0  ; initialize locals")
+	pf("  setw %s.retval", id)
+	pf("  mv a, m")
+	pf("  incw")
+	pf("  mv a, m")
+	for _, name := range fn.locals {
+		pf("  setw %s.var.%s", id, name)
+		pf("  mv a,m")
+		pf("  incw")
+		pf("  mv a,m")
+	}
+	pf(";")
+	par.GenerateBody(fn, fn.body)
+	pf(";")
+	pf("%s.exit:", id)
+	pf("%s.retsetb: setb 0", id)
+	pf("%s.retseth: seth 0", id)
+	pf("%s.retsetl: setl 0", id)
+	pf("            jmp")
+	pf("%s.finished:", id)
+	pf(";")
+	pf(";")
+}
+
 func (par *Parser) GenerateModule(modnum int) {
 	pf := func(f string, args ...any) {
 		fmt.Fprintf(par.w, f+"\n", args...)
@@ -794,6 +795,18 @@ func (par *Parser) GenerateModule(modnum int) {
 
 	if modnum == 0 {
 		par.GenerateHeader()
+	}
+
+	// Generate the code of every function first, into buffers, because that
+	// determines how many static temporaries each function needs.
+	code := make(map[string]string)
+	for _, id := range SortedKeys(par.funcs) {
+		var buf bytes.Buffer
+		saved := par.w
+		par.w = &buf
+		par.GenerateFunctionCode(par.funcs[id])
+		par.w = saved
+		code[id] = buf.String()
 	}
 
 	for _, id := range SortedKeys(par.banks) {
@@ -819,35 +832,12 @@ func (par *Parser) GenerateModule(modnum int) {
 		for i, name := range fn.locals {
 			pf("%s.var.%s  RMB 2 ; local[%d]", id, name, i)
 		}
+		for i := 0; i < fn.ntemps; i++ {
+			pf("%s.tmp.%d  RMB 2 ; temporary at expression level %d", id, i, i)
+		}
 	}
 	for _, id := range SortedKeys(par.funcs) {
-		fn := par.funcs[id]
-		pf(";")
-		pf(";")
-		pf("%s.entry:", id)
-		pf(";")
-		pf("  seta 0  ; initialize locals")
-		pf("  setw %s.retval", id)
-		pf("  mv a, m")
-		pf("  incw")
-		pf("  mv a, m")
-		for _, name := range fn.locals {
-			pf("  setw %s.var.%s", id, name)
-			pf("  mv a,m")
-			pf("  incw")
-			pf("  mv a,m")
-		}
-		pf(";")
-		par.GenerateBody(fn, fn.body)
-		pf(";")
-		pf("%s.exit:", id)
-		pf("%s.retsetb: setb 0", id)
-		pf("%s.retseth: seth 0", id)
-		pf("%s.retsetl: setl 0", id)
-		pf("            jmp")
-		pf("%s.finished:", id)
-		pf(";")
-		pf(";")
+		fmt.Fprint(par.w, code[id])
 	}
 
 	if modnum == 0 {
@@ -867,17 +857,16 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 	pf := func(f string, args ...any) {
 		fmt.Fprintf(par.w, f+"\n", args...)
 	}
+	// Every statement starts at expression level 0, so all statements share the temporaries.
+	t0 := par.Temp(fn, 0)
 
 	switch st.kind {
 	case "if":
 		par.serial++
 		serial := par.serial
-		q := par.EvaluateExpr(fn, st.guard)
-		pf("  ldw __endif.%d", serial)
-		pf("  lda q%d", q)
-		pf("  jnz")
-		pf("  lda q%d", q+1)
-		pf("  jnz")
+		par.EvaluateExpr(fn, st.guard, 0)
+		pf("  fetch2q q%d, %s", qLeft, t0)
+		pf("  jz16q q%d, __endif.%d ; skip the body if the guard is zero", qLeft, serial)
 
 		par.GenerateStatements(fn, st.body)
 		pf("__endif.%d", serial)
@@ -885,18 +874,13 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 	case "while":
 		par.serial++
 		serial := par.serial
-		q := par.EvaluateExpr(fn, st.guard)
 		pf("__while.%d", serial)
-		pf("  ldw __endwhile.%d", serial)
-		pf("  lda q%d", q)
-		pf("  jnz")
-		pf("  lda q%d", q+1)
-		pf("  jnz")
+		par.EvaluateExpr(fn, st.guard, 0)
+		pf("  fetch2q q%d, %s", qLeft, t0)
+		pf("  jz16q q%d, __endwhile.%d ; leave the loop if the guard is zero", qLeft, serial)
 
 		par.GenerateStatements(fn, st.body)
-		pf("  ldw __while.%d", serial)
-		pf("  seta 1")
-		pf("  jnz")
+		pf("  jump __while.%d", serial)
 		pf("__endwhile.%d", serial)
 
 	case "break":
@@ -904,7 +888,11 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 	case "continue":
 		pf("  ; TODO continue")
 	case "return":
-		pf("  ; TODO return")
+		par.EvaluateExpr(fn, st.value, 0)
+		pf("; store the return value")
+		pf("  fetch2q q%d, %s", qLeft, t0)
+		pf("  store2q q%d, %s.retval", qLeft, fn.id)
+		pf("  jump %s.exit", fn.id)
 	case "call":
 		pf("  ; TODO call")
 	case "peek":
@@ -916,26 +904,24 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 	case "--":
 		pf("  ; TODO decrement")
 	case "":
-		pf("; evaluate expression %#v", st.value)
-		q := par.EvaluateExpr(fn, st.value)
-		if st.assign != "" {
+		pf("; evaluate expression")
+		par.EvaluateExpr(fn, st.value, 0)
+		if PortReg(st.assign) != "" {
+			pf("; write pseudo-variable %q", st.assign)
+			pf("  fetch1a %s+1 ; get LOW part only", t0)
+			pf("  mv a,%s", PortReg(st.assign))
+			pf("")
+		} else if st.assign != "" {
 			varName := par.VarName(fn, st.assign)
 			pf("; assign result to var %q", st.assign)
-			pf("  setw %s", varName)
-			pf("  lda q%d ; assign HI part", q)
-			pf("  mv a,m")
-			pf("  incw")
-			pf("  lda q%d ; assign LO part", q+1)
-			pf("  mv a,m")
+			pf("  fetch2q q%d, %s", qLeft, t0)
+			pf("  store2q q%d, %s", qLeft, varName)
 			pf("")
 		}
-		par.QPop()
 	default:
 		// Could either be a function call, or an assignment.
 		pf("  ; TODO kind? %q", st.kind)
 	}
-	pf("  ;;;;;  %#v", *st)
-	pf("  ;;;;;  kind: %q value:  %#v", st.kind, st.value)
 }
 
 func (par *Parser) Parse() {
@@ -1167,7 +1153,7 @@ func QRepr(x any) string {
 func DeHex(s string) uint {
 	x, err := strconv.ParseUint(s, 16, 64)
 	if err != nil {
-		log.Panicf("Cannot convert hex $q: %v", s, err)
+		log.Panicf("Cannot convert hex %q: %v", s, err)
 	}
 	return uint(x)
 }

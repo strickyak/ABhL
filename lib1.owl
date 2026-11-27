@@ -361,3 +361,110 @@ add3qqq Macro _x_,_y_,_z_
 	stl _z_+1
 @NoLowCarry:
 	EndMacro
+
+
+; not1a
+;   Logical not of the A register: A becomes 1 if A was 0, else 0.
+;   Uses EqualBank from lib2.owl.  Clobbers W.
+not1a	Macro
+	mv a,h
+	setl 0
+	setb EqualBank
+	mv m,a
+	EndMacro
+
+; jz16q(q, dest)
+;   Jumps to dest if the 16-bit number in quick q:q+1 is zero.
+;   Clobbers A and W.
+jz16q	Macro	_q_, _dest_
+	lda _q_+0
+	setw @NonZero
+	bnz
+	lda _q_+1
+	setw @NonZero
+	bnz
+	jump _dest_
+@NonZero:
+	EndMacro
+
+; sub2qqq qx, qy, qz
+; Subtract two 2 byte numbers using quick registers
+;   qx:qx+1
+;     minus
+;   qy:qy+1
+;     yields
+;   qz:qz+1
+; The result is modulo 65536.
+; Uses SubBank and LessThanBank from lib2.owl.  Clobbers A and W.
+sub2qqq Macro _x_,_y_,_z_
+	setb SubBank
+	ldh _x_+0
+	ldl _y_+0
+	mv m, a     ; most sig byte difference, ignoring the borrow
+	sta _z_+0
+;
+	ldh _x_+1
+	ldl _y_+1
+	mv m, a     ; least sig byte difference
+	sta _z_+1
+;
+	setb LessThanBank
+	mv m, a     ; 1 if the least sig bytes needed a borrow
+	mv a, l
+	ldh _z_+0
+	setb SubBank
+	mv m, a     ; most sig byte difference, less the borrow
+	sta _z_+0
+	EndMacro
+
+; The comparison macros below store 0 or 1 in qz:qz+1 (qz is always 0).
+; They use the tables from lib2.owl, and clobber A and W.
+
+; gt2qqq qx, qy, qz :   qz = (qx > qy)    unsigned 16 bit
+gt2qqq Macro _x_,_y_,_z_
+	lt2qqq _y_,_x_,_z_
+	EndMacro
+
+; ge2qqq qx, qy, qz :   qz = (qx >= qy)
+ge2qqq Macro _x_,_y_,_z_
+	lt2qqq _x_,_y_,_z_
+	lda _z_+1
+	not1a
+	sta _z_+1
+	EndMacro
+
+; le2qqq qx, qy, qz :   qz = (qx <= qy)
+le2qqq Macro _x_,_y_,_z_
+	lt2qqq _y_,_x_,_z_
+	lda _z_+1
+	not1a
+	sta _z_+1
+	EndMacro
+
+; eq2qqq qx, qy, qz :   qz = (qx == qy)
+; (qz may be the same as qx or qy, but must not partly overlap them.)
+eq2qqq Macro _x_,_y_,_z_
+	setb EqualBank
+	ldh _x_+1
+	ldl _y_+1
+	mv m, a     ; least sig bytes equal?
+	sta _z_+1
+	ldh _x_+0
+	ldl _y_+0
+	mv m, a     ; most sig bytes equal?
+	mv a, h
+	ldl _z_+1
+	setb AndBank
+	mv m, a     ; both equal?
+	sta _z_+1
+	seta 0
+	sta _z_+0
+	EndMacro
+
+; ne2qqq qx, qy, qz :   qz = (qx != qy)
+ne2qqq Macro _x_,_y_,_z_
+	eq2qqq _x_,_y_,_z_
+	lda _z_+1
+	not1a
+	sta _z_+1
+	EndMacro

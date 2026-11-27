@@ -41,6 +41,11 @@ type Macro struct {
 	rows    []*Row
 }
 
+// SetListing sets where the listing is written; nil means no listing.
+func (mod *Mod) SetListing(w io.Writer) {
+	mod.listing = w
+}
+
 // Row is parsed info about an assembly line
 type Row struct {
 	label   string

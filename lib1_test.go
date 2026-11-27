@@ -66,6 +66,42 @@ t_jump_target:
 	sta q2
 	fcb 0
 
+t_sub:
+	sub2qqq q0, q2, q4
+	fcb 0
+
+t_gt:
+	gt2qqq q0, q2, q4
+	fcb 0
+t_ge:
+	ge2qqq q0, q2, q4
+	fcb 0
+t_le:
+	le2qqq q0, q2, q4
+	fcb 0
+t_eq:
+	eq2qqq q0, q2, q4
+	fcb 0
+t_ne:
+	ne2qqq q0, q2, q4
+	fcb 0
+
+t_jz:
+	jz16q q0, t_jz_zero
+	seta 1
+	sta q2
+	fcb 0
+t_jz_zero:
+	seta 2
+	sta q2
+	fcb 0
+
+t_not:
+	lda q0
+	not1a
+	sta q2
+	fcb 0
+
 t_misc:
 	setw $12345
 	stw q0
@@ -140,6 +176,55 @@ func TestLibMacros(t *testing.T) {
 		t.Errorf("stw/ldw: W=%x q=% x", vm.W(), vm.ram[:3])
 	}
 
+	// 16-bit arithmetic and comparison macros, on edge cases and random values.
+	b2i := func(b bool) byte {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	check16 := func(x, y uint) {
+		set := func() {
+			vm.ram[0], vm.ram[1] = byte(x>>8), byte(x)
+			vm.ram[2], vm.ram[3] = byte(y>>8), byte(y)
+		}
+		run("t_sub", set)
+		if got := uint(vm.ram[4])<<8 | uint(vm.ram[5]); got != (x-y)&0xFFFF {
+			t.Fatalf("sub2qqq %x-%x = %x", x, y, got)
+		}
+		for name, want := range map[string]byte{
+			"t_lt2": b2i(x < y), "t_gt": b2i(x > y), "t_ge": b2i(x >= y),
+			"t_le": b2i(x <= y), "t_eq": b2i(x == y), "t_ne": b2i(x != y),
+		} {
+			run(name, set)
+			if vm.ram[4] != 0 || vm.ram[5] != want {
+				t.Fatalf("%s %x,%x: got %x %x want 0 %x", name, x, y, vm.ram[4], vm.ram[5], want)
+			}
+		}
+	}
+	edges := []uint{0, 1, 2, 0x7F, 0x80, 0xFF, 0x100, 0x101, 0x1FF, 0x200, 0x8000, 0xFF00, 0xFFFE, 0xFFFF, 0x1234}
+	for _, x := range edges {
+		for _, y := range edges {
+			check16(x, y)
+		}
+	}
+	run("t_jz", func() {})
+	if vm.ram[2] != 2 {
+		t.Errorf("jz16q 0: q2=%d", vm.ram[2])
+	}
+	for _, v := range [][2]byte{{0, 1}, {1, 0}, {0x80, 0x80}} {
+		run("t_jz", func() { vm.ram[0], vm.ram[1] = v[0], v[1] })
+		if vm.ram[2] != 1 {
+			t.Errorf("jz16q %v: q2=%d", v, vm.ram[2])
+		}
+	}
+	for v := 0; v < 256; v++ {
+		run("t_not", func() { vm.ram[0] = byte(v) })
+		if vm.ram[2] != b2i(v == 0) {
+			t.Fatalf("not1a %d = %d", v, vm.ram[2])
+		}
+	}
+
 	// The jump macro uses JMP and does not clobber A.
 	run("t_jump", func() {})
 	if vm.ram[1] != 0 || vm.ram[2] != 7 {
@@ -170,6 +255,14 @@ func TestLibMacros(t *testing.T) {
 	}
 
 	rng := rand.New(rand.NewSource(1))
+	for n := 0; n < 300; n++ {
+		x := uint(rng.Intn(65536))
+		y := uint(rng.Intn(65536))
+		check16(x, y)
+		check16(x, x)
+		check16(x, (x+1)&0xFFFF)
+		check16(x, (x^0x100)&0xFFFF)
+	}
 	rb := func() byte {
 		switch rng.Intn(4) {
 		case 0:

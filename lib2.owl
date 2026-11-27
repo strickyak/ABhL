@@ -1,6 +1,6 @@
 ; lib2.owl -- Standard Banks and Rows for Lookup Tables
 ;
-; Currently this allocates 9 banks.
+; Currently this allocates 10 banks.
 ; Currently not allocated:
 ;    DivBank
 ;    ModBank
@@ -76,5 +76,9 @@ AndBank              BANK   (_H_ & _L_)
 
 ; OrBank is the bitwise OR of _H_ and _L_.
 OrBank               BANK   (_H_ | _L_)
+
+; SubBank is the 8-bit difference _H_ - _L_ (modulo 256).
+; (The borrow of a subtraction is LessThanBank: 1 if _H_ < _L_.)
+SubBank              BANK   (_H_-_L_)
 
 ; END
