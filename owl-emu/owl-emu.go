@@ -11,6 +11,7 @@ import (
 )
 
 var IPL = flag.String("ipl", "", "filename of bytes for Initial Program Load")
+var EnableDec = flag.Bool("enable-dec", false, "enable the optional DECA and DECW instructions")
 var MAX = flag.Int("max", 0, "Max number of steps to execute, after IPL (nonpositive means MaxInt)")
 
 type ReadArgsWriteExit struct {
@@ -80,6 +81,8 @@ func main() {
 	vm := &OWL.Vm{
 		F: term,
 		G: rawe,
+
+		EnableDec: *EnableDec,
 	}
 
 	vm.IPL(vec)

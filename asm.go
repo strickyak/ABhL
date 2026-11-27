@@ -25,6 +25,9 @@ type Mod struct {
 	macros  map[string]*Macro
 	listing io.Writer
 
+	// EnableDec permits the optional DECA and DECW instructions.
+	EnableDec bool
+
 	generated []AddrData
 
 	// for the ROW and BANK pseudo-ops to allocate rows and banks
@@ -224,6 +227,10 @@ var Instructions = map[string]*Instr{
 		mod.Gen(row, row.addr, 0x0C)
 	}},
 }
+
+// OptionalDecOpcodes are the optional decrement instructions,
+// which are only allowed when Mod.EnableDec is set (the --enable-dec flag).
+var OptionalDecOpcodes = map[string]bool{"deca": true, "decw": true}
 
 func (mod *Mod) GetArgReg(row *Row, i int) uint {
 	if len(row.args) < i+1 {
@@ -650,6 +657,9 @@ func PassOne(mod *Mod) {
 		instr, ok := Instructions[row.opcode]
 		if !ok {
 			log.Panicf("Unknown opcode on line %d: %q", i+1, row.opcode)
+		}
+		if OptionalDecOpcodes[row.opcode] && !mod.EnableDec {
+			log.Panicf("Opcode %q on line %d (%s) is an optional instruction; assemble with --enable-dec to allow it", row.opcode, i+1, row.where)
 		}
 		row.instr = instr
 		row.length = instr.length

@@ -8,8 +8,12 @@ it targets is described in [cpu.md](cpu.md); the standard macros are in
 ## Running it
 
 ```
-go run owl-asm/owl-asm.go [-o out.ipl] file1.owl file2.owl ...
+go run owl-asm/owl-asm.go [-o out.ipl] [--enable-dec] file1.owl file2.owl ...
 ```
+
+* `--enable-dec` allows the optional `deca` and `decw` instructions (see
+  [below](#optional-instructions-enable-dec)).  Go's `flag` package accepts `-enable-dec`
+  and `--enable-dec` alike.
 
 * All input files are concatenated, in order, into one module (so a
   program can be followed by `lib1.owl`, as in the `Makefile`:
@@ -112,11 +116,13 @@ Each assembles to the machine opcode shown in [cpu.md](cpu.md).
 | Mnemonic | Args | Bytes | Opcode |
 |----------|------|-------|--------|
 | `seta` `setb` `seth` `setl` | expr (8 bits) | 2 | `$04` `$05` `$06` `$07`, then the value |
-| `inca` `deca` `incw` `decw` | none | 1 | `$08` `$09` `$0A` `$0B` |
+| `inca` `deca`* `incw` `decw`* | none | 1 | `$08` `$09` `$0A` `$0B` |
 | `bnz` | none | 1 | `$0C` |
 | `mv` | src, dst | 1 | `$40 + src*8 + dst` |
 | `lda` `ldb` `ldh` `ldl` | q (0-15) | 1 | `$80` `$90` `$A0` `$B0` + q |
 | `sta` `stb` `sth` `stl` | q (0-15) | 1 | `$C0` `$D0` `$E0` `$F0` + q |
+
+\* `deca` and `decw` are optional; see [below](#optional-instructions-enable-dec).
 
 Register numbers for `mv`: `a=0 b=1 h=2 l=3 m=4 e=5 f=6 g=7`.
 
@@ -126,6 +132,17 @@ Notes:
   number for `ld*`/`st*` is silently masked with 15.
 * There are no mnemonics for a NOP or STOP; use `mv a,a` and `fcb 0`.
   There is no `jnz` or `jmp` opcode; use `bnz`, or the `jump` macro in `lib1.owl`.
+
+### Optional instructions (`--enable-dec`)
+
+`deca` and `decw` assemble only when assembly is run with `--enable-dec`
+(`Mod.EnableDec` in the Go API).  Otherwise `PassOne` fails with
+`Opcode "deca" on line N (file:line) is an optional instruction; assemble with --enable-dec to allow it`.
+The check happens after macro expansion, so a macro that uses `deca` only
+fails when it is actually expanded.  (`lib1.owl` does not use `deca`; its
+decrement macros use a `DecRow` lookup table instead.)
+Run the program under an emulator with the same setting (`owl-emu --enable-dec`);
+see [cpu.md](cpu.md#optional-instructions-enable-dec).
 
 ## Pseudo-ops
 

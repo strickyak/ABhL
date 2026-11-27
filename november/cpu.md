@@ -125,16 +125,17 @@ The top two bits of the opcode select the family:
 | `00000000` ($00) | (STOP) | Undefined; the emulator halts (`Execute` returns false). |
 | `000001rr` ($04-$07) | `SETA` `SETB` `SETH` `SETL` | `reg = imm`; 2-byte instruction. |
 | `00001000` ($08) | `INCA` | `A = A + 1` (wraps at 256). |
-| `00001001` ($09) | `DECA` | `A = A - 1` (wraps). |
+| `00001001` ($09) | `DECA` | **Optional** (`--enable-dec`).  `A = A - 1` (wraps). |
 | `00001010` ($0A) | `INCW` | `W = W + 1` as 24 bits, carry rippling L -> H -> B (wraps at 2^24). |
-| `00001011` ($0B) | `DECW` | `W = W - 1`, 24 bits (wraps). |
+| `00001011` ($0B) | `DECW` | **Optional** (`--enable-dec`).  `W = W - 1`, 24 bits (wraps). |
 | `00001100` ($0C) | `BNZ` | If `A != 0` then `pc = W`; otherwise fall through. |
 | `01fffttt` ($40-$7F) | `MV f,t` | Copy register `fff` to register `ttt`. |
 | `10rrqqqq` ($80-$BF) | `LDA` `LDB` `LDH` `LDL` | `reg[rr] = ram[qqqq]`. |
 | `11rrqqqq` ($C0-$FF) | `STA` `STB` `STH` `STL` | `ram[qqqq] = reg[rr]`. |
 
 All other opcodes in the `00` family ($01-$03, $0D-$3F) are undefined
-and make `Execute` return `false`.  (Only `BNZ` itself is decoded:
+and make `Execute` return `false`.  So are `DECA` ($09) and `DECW` ($0B) unless the
+optional decrement instructions are enabled (see [Optional instructions](#optional-instructions-enable-dec)).  (Only `BNZ` itself is decoded:
 `$0D`-`$0F` are rejected explicitly.)
 
 Primary register codes for the `rr` field: `00`=A, `01`=B, `10`=H, `11`=L.
@@ -194,8 +195,26 @@ address themselves (e.g., in memory) and jump through `W`.
 
 `INCA`/`DECA` modify `A` modulo 256.  `INCW`/`DECW` modify `B:H:L` as a
 single 24-bit number.  Together with table lookups these give counting,
-pointer stepping and multi-byte arithmetic.  (`architecture.md` calls
-`DECA`/`DECW` optional on real hardware; the emulator implements them.)
+pointer stepping and multi-byte arithmetic.  `INCA` and `INCW` are always
+available; `DECA` and `DECW` are optional (next section).
+
+### Optional instructions (`--enable-dec`)
+
+`DECA` and `DECW` are optional because a cheap, readily available 74LS/HC/HCT
+counter that can decrement (and still has the other features the design wants)
+could not be found, and the instructions did not seem to be needed.  A default
+machine does **not** have them.
+
+* In the emulator, `Vm.EnableDec` (default `false`) controls them.  When it is false,
+  opcodes `$09` and `$0B` are undefined like any other unassigned opcode:
+  `Execute` returns `false` (and `Steps` stops, or IPL panics).
+  The `owl-emu` command sets the field with the `--enable-dec` flag.
+* The assembler refuses to assemble `deca` or `decw` unless it is also given
+  `--enable-dec` (see [assembly.md](assembly.md#optional-instructions-enable-dec)).
+  Use the same setting for the assembler and the emulator.
+* Without them, decrement with a lookup table: `lib2.owl` defines `DecRow`
+  (`ROW (_L_-1)`), and `lib1.owl`'s `dec1a` macro uses it:
+  `setb RowsBank; seth DecRow; mv a,l; mv m,a`.
 
 ## Doing arithmetic with no ALU
 
@@ -244,4 +263,4 @@ then a one-line disassembly of the action, then `a`, `W`, and the first
   bits 5-4 and the quick register number in bits 3-0.
 * `JMP` (unconditional jump) is not implemented; only `BNZ`.
 * `STOP` (opcode 0) is implemented as "any undefined instruction halts".
-* `DECA` and `DECW` are implemented.
+* `DECA` and `DECW` are implemented but disabled unless `--enable-dec` is given.

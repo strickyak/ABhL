@@ -9,6 +9,7 @@ import (
 )
 
 var O = flag.String("o", "", "write IPL to this file")
+var EnableDec = flag.Bool("enable-dec", false, "allow the optional DECA and DECW instructions")
 
 func main() {
 	log.SetFlags(0)
@@ -25,6 +26,7 @@ func main() {
 	}
 
 	mod := OWL.ParseLines(lines, wheres)
+	mod.EnableDec = *EnableDec
 	OWL.MacroPassOne(mod)
 	OWL.MacroPassTwo(mod)
 	OWL.PassOne(mod)

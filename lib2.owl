@@ -30,6 +30,9 @@ NegRow                ROW   (0-_L_)     ; Negate a byte.
 
 InvRow                ROW   (255^_L_)   ; Invert a byte.
 
+; DecRow decrements a byte (mod 256), so the DECA instruction is not needed.
+DecRow                ROW   (_L_-1)     ; Decrement a byte.
+
 ShiftLeftRows         ROW   (_L_<<_H_), 9  ; Eight rows for shift left by 0..8 bits
 ShiftRightRows        ROW   (_L_>>>_H_), 9  ; Eight rows for unsigned shift right by 0..8 bits
 

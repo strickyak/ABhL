@@ -20,7 +20,12 @@ type Vm struct {
 	a, b, h, l, m, t, imm byte
 	pc                    uint
 	E, F, G               Port
-	ram                   [RamSize]byte
+
+	// EnableDec enables the optional DECA and DECW instructions.
+	// When false (the default), those opcodes are undefined, like the
+	// other unassigned opcodes, and Execute returns false for them.
+	EnableDec bool
+	ram       [RamSize]byte
 }
 
 var RegNames = []string{"A", "B", "H", "L", "Mem", "PortE", "PortF", "PortG"}
@@ -146,12 +151,20 @@ func (vm *Vm) Execute() bool {
 				vm.a++
 				Log("    INCA becomes %x", vm.a)
 			case 1:
+				if !vm.EnableDec {
+					Log("    DECA is not enabled (see --enable-dec)")
+					return false // undefined instruction
+				}
 				vm.a--
 				Log("    DECA becomes %x", vm.a)
 			case 2:
 				vm.b, vm.h, vm.l = BhlSplit(vm.W() + 1)
 				Log("    INCW becomes %x", vm.W())
 			case 3:
+				if !vm.EnableDec {
+					Log("    DECW is not enabled (see --enable-dec)")
+					return false // undefined instruction
+				}
 				vm.b, vm.h, vm.l = BhlSplit(vm.W() - 1)
 				Log("    DECW becomes %x", vm.W())
 			}

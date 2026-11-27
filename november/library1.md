@@ -54,8 +54,12 @@ address.  `stw`/`ldw` (3 quick regs) let you save a pointer and come back to it.
 | Macro | Expands to | Effect |
 |-------|-----------|--------|
 | `jump dest` | `setw dest; seta 1; bnz` | Unconditional jump (the CPU only has branch-if-A-nonzero). Clobbers `A`, `W`. |
+| `dec1a` | `setb RowsBank; seth DecRow; mv a,l; mv m,a` | `A = A - 1` (mod 256) by table lookup, with no `DECA`.  Clobbers `W`; `A` is the result. |
 | `decrement1q_bnz q, dest` | `lda q; deca; sta q; setw dest; bnz` | Decrement the byte in quick `q`, then branch to `dest` if the **new value is not zero**. |
 | `decrement1m_bnz addr, dest` | `setw addr; mv m,a; deca; mv a,m; setw dest; bnz` | Same for a byte in memory. |
+
+Both use `dec1a` (below), a table lookup in `DecRow` from `lib2.owl`, so they do **not**
+need the optional `DECA` instruction or `--enable-dec`.  (They do need `lib2.owl`.)
 
 These two are the loop-counter idiom: use them at the bottom of a loop
 to repeat until the counter reaches zero.
@@ -172,7 +176,7 @@ randomized (edge-biased) inputs, and checks the results.  Run it with `go test .
 | Macros | Needs `lib2.owl` tables |
 |--------|-------------------------|
 | `setw`, `sthl`, `ldhl`, `stw`, `ldw`, `jump` | no |
-| `decrement1q_bnz`, `decrement1m_bnz` | no |
+| `dec1a`, `decrement1q_bnz`, `decrement1m_bnz` | `DecRow` (in `RowsBank`) |
 | `fetch1a/store1a`, `fetch1q/store1q`, `fetch2q/store2q`, `fetch3q/store3q`, `increment1m` | no |
 | `add1m`, `add2qqq`, `add3qqq` | `AddBank` (and `CarrySub1Bank` for the 2 and 3 byte forms) |
 | `lt2qqq` | `LessThanBank`, `EqualBank` |

@@ -30,6 +30,32 @@ t_lt2:
 	lt2qqq q0, q2, q4
 	fcb 0
 
+t_dec1q:
+	decrement1q_bnz q0, t_dec1q_nonzero
+	seta 0
+	sta q1
+	fcb 0
+t_dec1q_nonzero:
+	seta 1
+	sta q1
+	fcb 0
+
+t_dec1m:
+	decrement1m_bnz $2000, t_dec1m_nonzero
+	seta 0
+	sta q1
+	fcb 0
+t_dec1m_nonzero:
+	seta 1
+	sta q1
+	fcb 0
+
+t_dec1a:
+	lda q0
+	dec1a
+	sta q2
+	fcb 0
+
 t_misc:
 	setw $12345
 	stw q0
@@ -102,6 +128,29 @@ func TestLibMacros(t *testing.T) {
 	run("t_misc", func() {})
 	if vm.W() != 0x12345 || vm.ram[0] != 1 || vm.ram[1] != 0x23 || vm.ram[2] != 0x45 {
 		t.Errorf("stw/ldw: W=%x q=% x", vm.W(), vm.ram[:3])
+	}
+
+	// Decrement macros: these use DecRow, not the optional DECA/DECW
+	// instructions (the Vm in this test has EnableDec false).
+	for v := 0; v < 256; v++ {
+		want := byte(v - 1)
+		nonzero := byte(0)
+		if want != 0 {
+			nonzero = 1
+		}
+		run("t_dec1a", func() { vm.ram[0] = byte(v) })
+		if vm.ram[2] != want || vm.ram[0] != byte(v) {
+			t.Fatalf("dec1a %d: got %d", v, vm.ram[2])
+		}
+		run("t_dec1q", func() { vm.ram[0] = byte(v) })
+		if vm.ram[0] != want || vm.ram[1] != nonzero {
+			t.Fatalf("decrement1q_bnz %d: got q0=%d q1=%d", v, vm.ram[0], vm.ram[1])
+		}
+		vm.ram[0x2000] = byte(v)
+		run("t_dec1m", func() {})
+		if vm.ram[0x2000] != want || vm.ram[1] != nonzero {
+			t.Fatalf("decrement1m_bnz %d: got m=%d q1=%d", v, vm.ram[0x2000], vm.ram[1])
+		}
 	}
 
 	rng := rand.New(rand.NewSource(1))

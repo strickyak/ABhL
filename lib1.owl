@@ -72,13 +72,25 @@ jump	Macro	_dest_
 	bnz
 	EndMacro
 
+; dec1a
+;   Decrements the A register (mod 256) by table lookup in DecRow (from lib2.owl),
+;   so it does not need the optional DECA instruction.
+;   Clobbers W (but not A or quick memory).
+dec1a	Macro
+	setb	RowsBank
+	seth	DecRow
+	mv	a,l
+	mv	m,a
+	EndMacro
+
 ; decrement1q_bnz(q, dest)
 ;   Decrements 1 byte in quick at q,
 ;   and then if the byte is not 0, it branches to dest.
 ;   (BNZ branches if A is not zero.)  Clobbers A and W.
+;   Uses DecRow from lib2.owl; does not need the DECA instruction.
 decrement1q_bnz Macro _q_, _dest_
 	lda	_q_
-	deca
+	dec1a
 	sta	_q_
 	setw	_dest_
 	bnz
@@ -88,11 +100,11 @@ decrement1q_bnz Macro _q_, _dest_
 ;   Decrements 1 byte in memory at addr,
 ;   and then if the byte is not 0, it branches to dest.
 ;   (BNZ branches if A is not zero.)  Clobbers A and W.
+;   Uses DecRow from lib2.owl; does not need the DECA instruction.
 decrement1m_bnz Macro _addr_, _dest_
-	setw	_addr_
-	mv	m,a
-	deca
-	mv	a,m
+	fetch1a	_addr_
+	dec1a
+	store1a	_addr_
 	setw	_dest_
 	bnz
 	EndMacro
