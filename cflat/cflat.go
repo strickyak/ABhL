@@ -183,7 +183,9 @@ func (par *Parser) EvaluateExpr(fn *Func, ex *Expr) quick {
 		switch ex.op {
 		case "":
 			par.EvaluateExpr(fn, ex.subj)
+/*
 		case "++":
+			// TODO: make statements out of ++, not expr.
 			varName := par.VarNameOfExpr(fn, ex.subj)
 
 			pf("  setw %s", varName)
@@ -218,7 +220,31 @@ func (par *Parser) EvaluateExpr(fn *Func, ex *Expr) quick {
 			pf("  lda q%d", q+1)
 			pf("mv a,m")
 			pf(";")
+*/
+		case "<":
+			q1 := par.EvaluateExpr(fn, ex.subj)
+			q2 := par.EvaluateExpr(fn, ex.args[0])
 
+			pf("  lt2qqq q%d,q%d,q%d", q1, q2, q)
+
+			par.QPop()
+			par.QPop()
+		case ">":
+			q1 := par.EvaluateExpr(fn, ex.subj)
+			q2 := par.EvaluateExpr(fn, ex.args[0])
+
+			pf("  gt2qqq q%d,q%d,q%d", q1, q2, q)
+
+			par.QPop()
+			par.QPop()
+		case ">=":
+			q1 := par.EvaluateExpr(fn, ex.subj)
+			q2 := par.EvaluateExpr(fn, ex.args[0])
+
+			pf("  ge2qqq q%d,q%d,q%d", q1, q2, q)
+
+			par.QPop()
+			par.QPop()
 		case "+":
 			q1 := par.EvaluateExpr(fn, ex.subj)
 			q2 := par.EvaluateExpr(fn, ex.args[0])
@@ -832,6 +858,9 @@ func (par *Parser) GenerateModule(modnum int) {
 }
 
 func (par *Parser) GenerateBody(fn *Func, body []*Stmt) {
+	par.GenerateStatements(fn, body)
+}
+func (par *Parser) GenerateStatements(fn *Func, body []*Stmt) {
 	for _, it := range body {
 		par.GenerateStatement(fn, it)
 	}
@@ -843,9 +872,35 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 
 	switch st.kind {
 	case "if":
-		pf("  ; TODO if")
+		par.serial++
+		serial := par.serial
+		q := par.EvaluateExpr(fn, st.guard)
+		pf("  ldw __endif.%d", serial)
+		pf("  lda q%d", q)
+		pf("  jnz")
+		pf("  lda q%d", q+1)
+		pf("  jnz")
+
+		par.GenerateStatements(fn, st.body)
+		pf("__endif.%d", serial)
+
 	case "while":
-		pf("  ; TODO while")
+		par.serial++
+		serial := par.serial
+		q := par.EvaluateExpr(fn, st.guard)
+		pf("__while.%d", serial)
+		pf("  ldw __endwhile.%d", serial)
+		pf("  lda q%d", q)
+		pf("  jnz")
+		pf("  lda q%d", q+1)
+		pf("  jnz")
+
+		par.GenerateStatements(fn, st.body)
+		pf("  ldw __while.%d", serial)
+		pf("  seta 1")
+		pf("  jnz")
+		pf("__endwhile.%d", serial)
+
 	case "break":
 		pf("  ; TODO break")
 	case "continue":
@@ -863,6 +918,7 @@ func (par *Parser) GenerateStatement(fn *Func, st *Stmt) {
 	case "--":
 		pf("  ; TODO decrement")
 	case "":
+		pf("; evaluate expression %#v", st.value)
 		q := par.EvaluateExpr(fn, st.value)
 		if st.assign != "" {
 			varName := par.VarName(fn, st.assign)

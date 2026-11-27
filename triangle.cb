@@ -1,7 +1,7 @@
 func triangle (n) s, i {
 	while (i < n) {
 		s = s + i
-		++i
+		i = i + 1
 	}
 }
 
@@ -15,12 +15,12 @@ func putdigit ( x ) {
 
 func putnum ( x ) h t {
   while ( x >= 100 ) {
-  	h ++
+	h = h + 1
 	x = x - 100
   }
   if ( h > 0 ) { putdigit ( h ) }
   while ( x >= 10 ) {
-  	t ++
+	t = t + 1
 	x = x - 10
   }
   if ( t > 0 ) { putdigit ( t ) }
@@ -33,7 +33,7 @@ func main ( ) {
   while ( count < 10 ) {
     putnum ( tri ( count ) )
     putchar ( 32 )
-    count ++
+    count = count + 1
   }
   putchar ( 10 )
 }

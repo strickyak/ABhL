@@ -214,7 +214,7 @@ add1m	Macro	_x_, _y_, _z_
 ;     yields
 ;   qz:qz+1
 ; 
-add3qqq Macro _x_,_y_,_z_
+add2qqq Macro _x_,_y_,_z_
 	setb AddBank
 	ldh _x_+0
 	ldl _y_+0
@@ -237,6 +237,56 @@ add3qqq Macro _x_,_y_,_z_
 	sth _z_+0
 	stl _z_+1   ; save full sum
 @SkipIfNoCarry:
+	EndMacro
+
+; lt2qqq qx, qy, qz
+; Compare two 2 bytes numbers for "Less Than"
+;   qx:qx+1
+;     <
+;   qy:qy+1
+;     yields
+;   qz:qz+1
+; 
+lt2qqq Macro _x_,_y_,_z_
+	setb LessThanBank
+	ldh _x_+0   ; most sig bytes
+	ldl _y_+0
+	mv m, a
+	ldw @ReturnOne
+	jnz 
+
+	setb EqualBank
+	ldh _x_+0   ; most sig bytes
+	ldl _y_+0
+	mv m, a
+	ldw @TryLSB
+	jnz 
+	; fall into ReturnZero
+
+@ReturnZero:
+	seta 0
+	sta _z_
+	sta _z_+1
+	jump @End
+
+@ReturnOne:
+	seta 0
+	sta _z_
+	inca
+	sta _z_+1
+	jump @End
+
+@TryLSB:
+	setb LessThanBank
+	ldh _x_+1   ; LSB
+	ldl _y_+1
+	mv m, a
+	ldw @ReturnOne
+	jnz 
+
+	jump ReturnZero
+
+@End:
 	EndMacro
 
 
