@@ -74,7 +74,8 @@ jump	Macro	_dest_
 
 ; decrement1q_bnz(q, dest)
 ;   Decrements 1 byte in quick at q,
-;   and then if the byte became 0, it branches to dest.
+;   and then if the byte is not 0, it branches to dest.
+;   (BNZ branches if A is not zero.)  Clobbers A and W.
 decrement1q_bnz Macro _q_, _dest_
 	lda	_q_
 	deca
@@ -85,7 +86,8 @@ decrement1q_bnz Macro _q_, _dest_
 
 ; decrement1m_bnz(addr, dest)
 ;   Decrements 1 byte in memory at addr,
-;   and then if the byte became 0, it branches to dest.
+;   and then if the byte is not 0, it branches to dest.
+;   (BNZ branches if A is not zero.)  Clobbers A and W.
 decrement1m_bnz Macro _addr_, _dest_
 	setw	_addr_
 	mv	m,a
@@ -129,7 +131,7 @@ store1q	Macro	_q_, _addr_
 	mv	a,m
 	EndMacro
 
-; fetch2q(q, addr,q)
+; fetch2q(q, addr)
 ;  Fetches 2 byte from memory address addr and leaves it in quick q & q+1
 ;  Clobbers W.
 fetch2q	Macro	_q_, _addr_
@@ -141,7 +143,7 @@ fetch2q	Macro	_q_, _addr_
 	sta	_q_+1
 	EndMacro
 
-; store2q(q, addr,q)
+; store2q(q, addr)
 ;  Stores 2 byte from quick q & q+1 at memory address addr.
 ;  Clobbers W.
 store2q	Macro	_q_, _addr_
@@ -153,7 +155,7 @@ store2q	Macro	_q_, _addr_
 	mv	a,m
 	EndMacro
 
-; fetch3q(q, addr,q)
+; fetch3q(q, addr)
 ;  Fetches 3 byte from memory address addr and leaves it in quick q & q+1 & q+2
 ;  Clobbers W.
 fetch3q	Macro	_q_, _addr_
@@ -168,7 +170,7 @@ fetch3q	Macro	_q_, _addr_
 	sta	_q_+2
 	EndMacro
 
-; store3q(q, addr,q)
+; store3q(q, addr)
 ;  Stores 3 byte from quick q & q+1 & q+2 at memory address addr.
 ;  Clobbers W.
 store3q	Macro	_q_, _addr_
@@ -194,15 +196,18 @@ increment1m	Macro	_addr_
 
 ; add1m(x,y,z)
 ;   Adds 1 byte at memory x to 1 byte at memory y and puts result at memory z.
+;   (The 8-bit sum wraps; the carry is discarded.)
+;   Uses the table AddBank from lib2.owl.
+;   Clobbers Q0, A, and W.
 add1m	Macro	_x_, _y_, _z_
-	fetch1 _x_
+	fetch1a _x_
 	sta q0
-	fetch1 _y_
+	fetch1a _y_
 	mv a,l
 	setb AddBank
 	ldh q0
 	mv m,a
-	store1 _z_
+	store1a _z_
 	EndMacro
 
 
@@ -213,7 +218,9 @@ add1m	Macro	_x_, _y_, _z_
 ;   qy:qy+1
 ;     yields
 ;   qz:qz+1
-; 
+; The carry out of the most significant byte is discarded.
+; Uses AddBank and CarrySub1Bank from lib2.owl.
+; Clobbers A and W.
 add2qqq Macro _x_,_y_,_z_
 	setb AddBank
 	ldh _x_+0
@@ -231,37 +238,36 @@ add2qqq Macro _x_,_y_,_z_
 	setw @SkipIfNoCarry
 	bnz         ; skip if not-carry
 ;
-	ldh _z_+0   ; get carryless sum
-	ldl _z_+1
-	incw        ; apply carry
-	sth _z_+0
-	stl _z_+1   ; save full sum
+	lda _z_+0   ; apply carry to the most sig byte
+	inca
+	sta _z_+0
 @SkipIfNoCarry:
 	EndMacro
 
 ; lt2qqq qx, qy, qz
-; Compare two 2 bytes numbers for "Less Than"
+; Compare two 2 bytes numbers (unsigned) for "Less Than"
 ;   qx:qx+1
 ;     <
 ;   qy:qy+1
 ;     yields
-;   qz:qz+1
-; 
+;   qz:qz+1     (which will be 0 or 1)
+; Uses LessThanBank and EqualBank from lib2.owl.
+; Clobbers A and W.
 lt2qqq Macro _x_,_y_,_z_
 	setb LessThanBank
 	ldh _x_+0   ; most sig bytes
 	ldl _y_+0
 	mv m, a
-	ldw @ReturnOne
-	jnz 
+	setw @ReturnOne
+	bnz         ; if x.msb < y.msb, then true
 
 	setb EqualBank
 	ldh _x_+0   ; most sig bytes
 	ldl _y_+0
 	mv m, a
-	ldw @TryLSB
-	jnz 
-	; fall into ReturnZero
+	setw @TryLSB
+	bnz         ; if x.msb == y.msb, then compare the least sig bytes
+	; else fall into ReturnZero
 
 @ReturnZero:
 	seta 0
@@ -281,10 +287,10 @@ lt2qqq Macro _x_,_y_,_z_
 	ldh _x_+1   ; LSB
 	ldl _y_+1
 	mv m, a
-	ldw @ReturnOne
-	jnz 
+	setw @ReturnOne
+	bnz
 
-	jump ReturnZero
+	jump @ReturnZero
 
 @End:
 	EndMacro
@@ -297,57 +303,49 @@ lt2qqq Macro _x_,_y_,_z_
 ;   qy:qy+1:qy+2
 ;     yields
 ;   qz:qz+1:qz+2
-; 
-; Clobbers Q15.
+; The carry out of the most significant byte is discarded.
+; Uses AddBank and CarrySub1Bank from lib2.owl.
+; Clobbers A and W.  Needs no temporary quick registers.
+;
+; Method: first sum the most significant bytes into qz.
+; Then sum the middle bytes into qz+1; if that carries, increment qz.
+; Then sum the least significant bytes into qz+2; if that carries,
+; increment the pair qz:qz+1 (the increment ripples into qz if needed).
 add3qqq Macro _x_,_y_,_z_
+	setb AddBank
+	ldh _x_+0
+	ldl _y_+0
+	mv m, a     ; add most sig bytes
+	sta _z_+0
+;
+	ldh _x_+1
+	ldl _y_+1
+	mv m, a     ; add middle bytes
+	sta _z_+1
+	setb CarrySub1Bank
+	mv m, a     ; not-carry of middle bytes
+	setw @NoMidCarry
+	bnz         ; skip if not-carry
+;
+	lda _z_+0   ; apply middle carry
+	inca
+	sta _z_+0
+@NoMidCarry:
+;
 	setb AddBank
 	ldh _x_+2
 	ldl _y_+2
 	mv m, a     ; add least sig bytes
 	sta _z_+2
-;
 	setb CarrySub1Bank
-	mv m, a     ; carry of least sig bytes
-	sta _z_      ; Save carry in temp _z_
+	mv m, a     ; not-carry of least sig bytes
+	setw @NoLowCarry
+	bnz         ; skip if not-carry
 ;
-	setb AddBank
-	ldh _x_+1
-	ldl _y_+1
-	mv m, a     ; add least sig bytes
-	sta _z_+1
-;
-	setb CarrySub1Bank
-	mv m, a     ; carry of least sig bytes
-	sta Q15     ; Save Middle carry in temp Q15
-;	
-	lda _z_	    ; recover Lower carry
-	setw @NoLowerCarry
-	bnz         ; if carry was not 1
-;
-	; There was a lower carry.
-	: So increment the pair q15:qz+1.
-	ldh q15
+	ldh _z_+0   ; apply least carry to the pair
 	ldl _z_+1
 	incw
-	sth q15
+	sth _z_+0
 	stl _z_+1
-;
-@NoLowerCarry:
-	; with middle carry in q15, add most sig bytes.
-	ldh _x_
-	ldl _y_
-	mv m,a
-	sta _z_
-;
-	; check the middle carry
-	lda q15
-	ldw @NoMidCarry
-	bnz
-;
-	; There was a middle carry.
-	lda _z_
-	inca
-	sta _z_
-@NoMidCarry:
+@NoLowCarry:
 	EndMacro
-

@@ -2,7 +2,12 @@ package ABhL // pronounced "owl"
 
 import "log"
 
-const RamSize = 1024 * 1024 * 1024 // One megabyte
+const RamSize = 1024 * 1024 // One megabyte: a single AS6C8008-55ZIN parallel SRAM (1M x 8).
+
+// RamMask is applied to every address that reaches the RAM.
+// The upper 4 bits of B (address bits 20..23) are not connected to the SRAM,
+// so addresses at or above RamSize wrap around (mirror) into the 1MB.
+const RamMask = RamSize - 1
 
 var Log = log.Printf
 
@@ -35,7 +40,7 @@ func (vm *Vm) GetReg(reg byte) byte {
 	case 3:
 		return vm.l
 	case 4:
-		return vm.m // Note during IPL, this is not vm.ram[vm.W()]
+		return vm.m // Note during IPL, this is not vm.ram[vm.W()&RamMask]
 	case 5:
 		if vm.E == nil {
 			panic("No device to read at port E")
@@ -67,7 +72,7 @@ func (vm *Vm) PutReg(reg byte, val byte) {
 	case 3:
 		vm.l = val
 	case 4:
-		vm.ram[vm.W()] = val
+		vm.ram[vm.W()&RamMask] = val
 	case 5:
 		if vm.E == nil {
 			panic("No device to write at port E")
@@ -90,10 +95,10 @@ func (vm *Vm) PutReg(reg byte, val byte) {
 
 func (vm *Vm) Steps(n int) bool {
 	for i := 0; i < n; i++ {
-		vm.t = vm.ram[vm.pc]
-		vm.m = vm.ram[vm.W()]
+		vm.t = vm.ram[vm.pc&RamMask]
+		vm.m = vm.ram[vm.W()&RamMask]
 		vm.pc++
-		vm.imm = vm.ram[vm.pc]
+		vm.imm = vm.ram[vm.pc&RamMask]
 		Log("Step %x. pc=%06x t=%02x m=%02x imm=%02x", i, vm.pc-1, vm.t, vm.m, vm.imm)
 		ok := vm.Execute()
 		Log(".....%x: pc=%06x a=%02x w=%06x mem=% 3x ...", i, vm.pc, vm.a, vm.W(), vm.ram[:16])

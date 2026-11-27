@@ -1,0 +1,181 @@
+package ABhL // pronounced "owl"
+
+import (
+	"math/rand"
+	"strings"
+	"testing"
+)
+
+// Assemble lib1.owl and lib2.owl plus a small test program, run the
+// arithmetic macros in the emulator, and check the answers.
+
+const testProgram = `
+	org $100
+start:
+	fcb 0
+
+t_add1m:
+	add1m $2000, $2001, $2002
+	fcb 0
+
+t_add2:
+	add2qqq q0, q2, q4
+	fcb 0
+
+t_add3:
+	add3qqq q0, q3, q6
+	fcb 0
+
+t_lt2:
+	lt2qqq q0, q2, q4
+	fcb 0
+
+t_misc:
+	setw $12345
+	stw q0
+	setw 0
+	ldw q0
+	fcb 0
+`
+
+func assembleForTest(t *testing.T) (*Mod, *Vm) {
+	var lines, wheres []string
+	for _, name := range []string{"lib1.owl", "lib2.owl"} {
+		for i, line := range SlurpTextFile(name) {
+			lines = append(lines, line)
+			wheres = append(wheres, name+":"+string(rune('0'+i%10)))
+		}
+	}
+	for i, line := range strings.Split(testProgram, "\n") {
+		lines = append(lines, line)
+		wheres = append(wheres, "testProgram:"+string(rune('0'+i%10)))
+	}
+	mod := ParseLines(lines, wheres)
+	mod.listing = nil // no listing
+	MacroPassOne(mod)
+	MacroPassTwo(mod)
+	PassOne(mod)
+	PassTwo(mod)
+	PassThree(mod)
+
+	vm := &Vm{}
+	vm.IPL(CreateIPL(mod))
+	return mod, vm
+}
+
+func TestLibMacros(t *testing.T) {
+	saved := Log
+	Log = func(string, ...any) {}
+	defer func() { Log = saved }()
+
+	mod, vm := assembleForTest(t)
+
+	// Bank labels are bank numbers, not addresses.
+	for name, want := range map[string]uint{"RowsBank": 1, "NegRow": 0, "InvRow": 1, "AddBank": 2, "CarrySub1Bank": 3} {
+		if mod.labels[name] == nil {
+			t.Fatalf("no label %s (have %d labels, %d rows)", name, len(mod.labels), len(mod.rows))
+		}
+		if got := mod.labels[name].addr; got != want {
+			t.Errorf("label %s: got %d want %d", name, got, want)
+		}
+	}
+	// Spot check a few table entries.
+	if got := vm.ram[(2<<16)|(200<<8)|100]; got != byte(300&255) {
+		t.Errorf("AddBank[200,100]=%d", got)
+	}
+	if got := vm.ram[(1<<16)|(1<<8)|5]; got != 250 { // InvRow
+		t.Errorf("InvRow[5]=%d", got)
+	}
+
+	run := func(label string, setup func()) {
+		vm.pc = mod.labels[label].addr
+		for i := 0; i < 16; i++ {
+			vm.ram[i] = 0
+		}
+		setup()
+		if vm.Steps(100000) {
+			t.Fatalf("%s did not stop", label)
+		}
+	}
+
+	// W save/restore.
+	run("t_misc", func() {})
+	if vm.W() != 0x12345 || vm.ram[0] != 1 || vm.ram[1] != 0x23 || vm.ram[2] != 0x45 {
+		t.Errorf("stw/ldw: W=%x q=% x", vm.W(), vm.ram[:3])
+	}
+
+	rng := rand.New(rand.NewSource(1))
+	rb := func() byte {
+		switch rng.Intn(4) {
+		case 0:
+			return 0
+		case 1:
+			return 255
+		}
+		return byte(rng.Intn(256))
+	}
+
+	for n := 0; n < 3000; n++ {
+		x, y := rb(), rb()
+		vm.ram[0x2000], vm.ram[0x2001] = x, y
+		run("t_add1m", func() {})
+		if got := vm.ram[0x2002]; got != x+y {
+			t.Fatalf("add1m %d+%d = %d", x, y, got)
+		}
+
+		x16 := uint(rb())<<8 | uint(rb())
+		y16 := uint(rb())<<8 | uint(rb())
+		run("t_add2", func() {
+			vm.ram[0], vm.ram[1] = byte(x16>>8), byte(x16)
+			vm.ram[2], vm.ram[3] = byte(y16>>8), byte(y16)
+		})
+		if got := uint(vm.ram[4])<<8 | uint(vm.ram[5]); got != (x16+y16)&0xFFFF {
+			t.Fatalf("add2qqq %x+%x = %x", x16, y16, got)
+		}
+
+		x24 := uint(rb())<<16 | uint(rb())<<8 | uint(rb())
+		y24 := uint(rb())<<16 | uint(rb())<<8 | uint(rb())
+		run("t_add3", func() {
+			vm.ram[0], vm.ram[1], vm.ram[2] = byte(x24>>16), byte(x24>>8), byte(x24)
+			vm.ram[3], vm.ram[4], vm.ram[5] = byte(y24>>16), byte(y24>>8), byte(y24)
+		})
+		if got := uint(vm.ram[6])<<16 | uint(vm.ram[7])<<8 | uint(vm.ram[8]); got != (x24+y24)&0xFFFFFF {
+			t.Fatalf("add3qqq %x+%x = %x", x24, y24, got)
+		}
+
+		run("t_lt2", func() {
+			vm.ram[0], vm.ram[1] = byte(x16>>8), byte(x16)
+			vm.ram[2], vm.ram[3] = byte(y16>>8), byte(y16)
+		})
+		want := byte(0)
+		if x16 < y16 {
+			want = 1
+		}
+		if vm.ram[4] != 0 || vm.ram[5] != want {
+			t.Fatalf("lt2qqq %x<%x: got %x %x want 0 %x", x16, y16, vm.ram[4], vm.ram[5], want)
+		}
+	}
+}
+
+func TestRamIsOneMegabyte(t *testing.T) {
+	if RamSize != 1<<20 {
+		t.Errorf("RamSize = %d", RamSize)
+	}
+	vm := &Vm{}
+	vm.b, vm.h, vm.l = 0x1F, 0, 5 // address bits above 20 wrap
+	vm.PutReg(4, 99)
+	if vm.ram[0xF0005&RamMask] != 99 || vm.ram[5] != 0 {
+		t.Errorf("RAM address wrap")
+	}
+}
+
+func TestDuplicateLabel(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Errorf("duplicate label was not detected")
+		}
+	}()
+	mod := ParseLines([]string{"x: inca", "x: inca"}, []string{"a:1", "a:2"})
+	mod.listing = nil
+	PassOne(mod)
+}

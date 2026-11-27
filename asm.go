@@ -58,14 +58,14 @@ type Instr struct {
 	generate func(*Mod, *Row)
 }
 
-type Expr struct { // TODO
-}
-
 type Label struct {
 	addr uint
 }
 
 func (mod *Mod) Gen(row *Row, addr uint, value byte) {
+	if addr >= RamSize {
+		log.Panicf("Address $%x is beyond the %d bytes of RAM, in row %#v", addr, RamSize, row)
+	}
 	mod.generated = append(mod.generated, AddrData{addr, value})
 	mod.ShowGen(row, addr, value)
 }
@@ -251,7 +251,7 @@ func (mod *Mod) GetArgReg(row *Row, i int) uint {
 	case "g":
 		return 7
 	default:
-		log.Panicf("Unknown register %q in arg %d in row %q", argStr, i, row)
+		log.Panicf("Unknown register %q in arg %d in row %#v", argStr, i, row)
 		panic(0)
 	}
 }
@@ -467,7 +467,7 @@ func (ev *Evaluator) EvaluateExpr() uint {
 		case ">":
 			x = Truth(x > y)
 		default:
-			log.Panicf("Evaluator cannot parse %q: unknown binary operator %q: in row $#v", ev.orig, binop, ev.row)
+			log.Panicf("Evaluator cannot parse %q: unknown binary operator %q: in row %#v", ev.orig, binop, ev.row)
 		}
 	}
 
@@ -584,7 +584,7 @@ func PassTwo(mod *Mod) {
 				row.final = true // addr is final
 				if row.label != "" {
 					lab := mod.labels[row.label]
-					lab.addr = addr
+					lab.addr = row.addr // the row number
 				}
 			} else if row.opcode == "bank" {
 				row.length = 0
@@ -600,7 +600,7 @@ func PassTwo(mod *Mod) {
 				row.final = true // addr is final
 				if row.label != "" {
 					lab := mod.labels[row.label]
-					lab.addr = addr
+					lab.addr = row.addr // the bank number
 				}
 			} else if row.opcode == "equ" {
 				if len(row.args) != 1 {
@@ -619,7 +619,7 @@ func PassTwo(mod *Mod) {
 				row.addr = 1
 				row.final = true // addr is final
 			} else {
-				log.Panicf("Uknown pseudo-opcode %q has 0 length, in row: $#v", row.opcode, row)
+				log.Panicf("Unknown pseudo-opcode %q has 0 length, in row: %#v", row.opcode, row)
 			}
 		} else {
 			// Normal fixed-length instructions
@@ -639,6 +639,9 @@ func PassTwo(mod *Mod) {
 func PassOne(mod *Mod) {
 	for i, row := range mod.rows {
 		if row.label != "" {
+			if _, dup := mod.labels[row.label]; dup {
+				log.Panicf("Duplicate label %q on line %d (%s)", row.label, i+1, row.where)
+			}
 			mod.labels[row.label] = &Label{}
 		}
 		if row.opcode == "" {
