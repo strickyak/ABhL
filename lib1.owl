@@ -66,10 +66,10 @@ ldw	Macro _q_
 	EndMacro
 
 ; jump(dest)
+;  Unconditional jump to dest.  Clobbers W.  (A is not changed.)
 jump	Macro	_dest_
 	setw	_dest_
-	seta	1
-	bnz
+	jmp
 	EndMacro
 
 ; dec1a

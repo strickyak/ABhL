@@ -161,35 +161,35 @@ var Instructions = map[string]*Instr{
 	}},
 	"lda": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0x80+byte(15&value))
+		mod.Gen(row, row.addr, 0x80+byte(15&value)<<2+0) // LDA q: 10 qqqq rr
 	}},
 	"ldb": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0x90+byte(15&value))
+		mod.Gen(row, row.addr, 0x80+byte(15&value)<<2+1) // LDB q: 10 qqqq rr
 	}},
 	"ldh": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xA0+byte(15&value))
+		mod.Gen(row, row.addr, 0x80+byte(15&value)<<2+2) // LDH q: 10 qqqq rr
 	}},
 	"ldl": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xB0+byte(15&value))
+		mod.Gen(row, row.addr, 0x80+byte(15&value)<<2+3) // LDL q: 10 qqqq rr
 	}},
 	"sta": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xC0+byte(15&value))
+		mod.Gen(row, row.addr, 0xC0+byte(15&value)<<2+0) // STA q: 11 qqqq rr
 	}},
 	"stb": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xD0+byte(15&value))
+		mod.Gen(row, row.addr, 0xC0+byte(15&value)<<2+1) // STB q: 11 qqqq rr
 	}},
 	"sth": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xE0+byte(15&value))
+		mod.Gen(row, row.addr, 0xC0+byte(15&value)<<2+2) // STH q: 11 qqqq rr
 	}},
 	"stl": {1, func(mod *Mod, row *Row) {
 		value := mod.EvalArg(row, 0)
-		mod.Gen(row, row.addr, 0xF0+byte(15&value))
+		mod.Gen(row, row.addr, 0xC0+byte(15&value)<<2+3) // STL q: 11 qqqq rr
 	}},
 	"seta": {2, func(mod *Mod, row *Row) {
 		mod.Gen(row, row.addr, 0x04)
@@ -223,8 +223,11 @@ var Instructions = map[string]*Instr{
 	"decw": {1, func(mod *Mod, row *Row) {
 		mod.Gen(row, row.addr, 0x0B)
 	}},
-	"bnz": {1, func(mod *Mod, row *Row) {
+	"jmp": {1, func(mod *Mod, row *Row) {
 		mod.Gen(row, row.addr, 0x0C)
+	}},
+	"bnz": {1, func(mod *Mod, row *Row) {
+		mod.Gen(row, row.addr, 0x0D)
 	}},
 }
 
@@ -884,14 +887,13 @@ func CreateIPL(mod *Mod) []byte {
 
 	b, h, l := BhlSplit(start)
 	ipl = append(ipl,
-		0x04 /*seta*/, 1, // enable jump
 		0x05 /*setb*/, b, // start address
 		0x06 /*seth*/, h,
 		0x07 /*setl*/, l,
-		0x0C /*bnz*/, 0,
-		0x0C /*bnz*/, 0, // do it 4 times,
-		0x0C /*bnz*/, 0, // just so "hd ipl" looks prettier.
-		0x0C /*bnz*/, 0)
+		0x0C /*jmp*/, 0,
+		0x0C /*jmp*/, 0, // do it 4 times,
+		0x0C /*jmp*/, 0, // just so "hd ipl" looks prettier.
+		0x0C /*jmp*/, 0)
 	return ipl
 }
 

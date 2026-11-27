@@ -56,7 +56,7 @@ without disturbing `W`.  They are the only way to move data between
 `pc` is a 24-bit address (held in a Go `uint`).  Execution starts
 wherever the IPL leaves it (see [IPL](#ipl-initial-program-load)).
 It is changed by normal sequencing, by `SET` (skips the immediate
-byte), and by `BNZ` (copies `W` into `pc`).
+byte), and by `JMP` and `BNZ` (copy `W` into `pc`).
 
 ### Hidden state: `t`, and the emulator's `m` and `imm`
 
@@ -103,7 +103,7 @@ Each `Vm.Steps` iteration does:
 
 Every instruction is one byte, except `SET`, which is two bytes
 (opcode + immediate; `Execute` does the extra `pc++`).  No instruction
-other than `BNZ` ever changes `pc` except by `+1`/`+2`.  `Steps(n)`
+other than `JMP` and `BNZ` ever changes `pc` except by `+1`/`+2`.  `Steps(n)`
 runs `n` instructions and returns `false` early if `Execute` reports an
 undefined instruction (including `STOP`, opcode 0).
 
@@ -113,7 +113,7 @@ The top two bits of the opcode select the family:
 
 | Bits 7-6 | Family |
 |----------|--------|
-| `00` | Miscellaneous: `SET`, `INC`/`DEC`, `BNZ`, undefined/stop |
+| `00` | Miscellaneous: `SET`, `INC`/`DEC`, `JMP`/`BNZ`, undefined/stop |
 | `01` | `MV` register-to-register move |
 | `10` | `LD` quick register to primary register |
 | `11` | `ST` primary register to quick register |
@@ -128,19 +128,24 @@ The top two bits of the opcode select the family:
 | `00001001` ($09) | `DECA` | **Optional** (`--enable-dec`).  `A = A - 1` (wraps). |
 | `00001010` ($0A) | `INCW` | `W = W + 1` as 24 bits, carry rippling L -> H -> B (wraps at 2^24). |
 | `00001011` ($0B) | `DECW` | **Optional** (`--enable-dec`).  `W = W - 1`, 24 bits (wraps). |
-| `00001100` ($0C) | `BNZ` | If `A != 0` then `pc = W`; otherwise fall through. |
+| `000011x0` ($0C, $0E) | `JMP` | `pc = W`, always. |
+| `000011x1` ($0D, $0F) | `BNZ` | If `A != 0` then `pc = W`; otherwise fall through. |
 | `01fffttt` ($40-$7F) | `MV f,t` | Copy register `fff` to register `ttt`. |
-| `10rrqqqq` ($80-$BF) | `LDA` `LDB` `LDH` `LDL` | `reg[rr] = ram[qqqq]`. |
-| `11rrqqqq` ($C0-$FF) | `STA` `STB` `STH` `STL` | `ram[qqqq] = reg[rr]`. |
+| `10qqqqrr` ($80-$BF) | `LDA` `LDB` `LDH` `LDL` | `reg[rr] = ram[qqqq]`. |
+| `11qqqqrr` ($C0-$FF) | `STA` `STB` `STH` `STL` | `ram[qqqq] = reg[rr]`. |
 
-All other opcodes in the `00` family ($01-$03, $0D-$3F) are undefined
+All other opcodes in the `00` family ($01-$03, $10-$3F) are undefined
 and make `Execute` return `false`.  So are `DECA` ($09) and `DECW` ($0B) unless the
-optional decrement instructions are enabled (see [Optional instructions](#optional-instructions-enable-dec)).  (Only `BNZ` itself is decoded:
-`$0D`-`$0F` are rejected explicitly.)
+optional decrement instructions are enabled (see [Optional instructions](#optional-instructions-enable-dec)).  For `JMP`/`BNZ`, bit 0 selects
+the instruction (0 = `JMP`, 1 = `BNZ`) and bit 1 is ignored, so `$0E` is also `JMP`
+and `$0F` is also `BNZ`; the assembler always generates `$0C` and `$0D`.
 
 Primary register codes for the `rr` field: `00`=A, `01`=B, `10`=H, `11`=L.
-Opcode bases: `LDA`=$80, `LDB`=$90, `LDH`=$A0, `LDL`=$B0,
-`STA`=$C0, `STB`=$D0, `STH`=$E0, `STL`=$F0.
+The register is in the two low bits and the quick register number `qqqq` is in
+bits 5-2, so the opcode is `$80 + 4*q + rr` for `LD` and `$C0 + 4*q + rr` for `ST`
+(e.g. `LDA q0`=$80, `LDB q0`=$81, `LDA q3`=$8C, `STH q9`=$E6, `STL q15`=$FF).
+The `rr` field sits in the same bits as in `SETr` and in the destination (`ttt`)
+field of `MV`.
 
 ### MV (`01fffttt`)
 
@@ -164,7 +169,7 @@ Notes:
 * `MV` is the only way to get data between `A` and `M`, and the only way to
   do I/O.
 
-### LD / ST (`10rrqqqq` / `11rrqqqq`)
+### LD / ST (`10qqqqrr` / `11qqqqrr`)
 
 Direct transfer between a primary register and quick register `qqqq`
 (an absolute address 0-15).  They do not use or change `W`.
@@ -184,11 +189,17 @@ Quick registers are the idiom for saving and restoring parts of `W`:
 A 24-bit address constant therefore costs three `SET`s (6 bytes).
 Don't confuse `SETx` (immediate) with `STx` (store to quick register).
 
-### BNZ (`00001100`)
+### JMP and BNZ (`000011x0` and `000011x1`)
 
-The only control-flow instruction.  If `A != 0`, `pc = W`.  There is no
-unconditional jump, so an unconditional jump is `setw dest; seta 1; bnz`.
-There is also no call/return: subroutines must save and restore a return
+The only control-flow instructions.  Both copy `W` into `pc`.  Opcodes `$0C`-`$0F`
+are decoded by their lowest bit alone (bit 1 is ignored):
+
+* `JMP` (bit 0 = 0, `$0C`): always jump: `pc = W`.
+* `BNZ` (bit 0 = 1, `$0D`): jump only if `A != 0`.
+
+So an unconditional jump is `setw dest; jmp` (the `jump` macro), and a conditional
+branch is `<compute A>; setw dest; bnz`.  (`BNZ` took `$0C` before `JMP` existed;
+programs assembled then must be reassembled.)  There is no call/return: subroutines must save and restore a return
 address themselves (e.g., in memory) and jump through `W`.
 
 ### INC / DEC
@@ -247,7 +258,7 @@ ignore it.  An undefined opcode during IPL panics (`"IPL stopped short"`).
 The assembler's IPL output (see [assembly.md](assembly.md#ipl-output))
 is therefore a stream of `SETB/SETH/SETL/SETA/INCW/MV a,m` pairs that
 pokes each byte of the program and tables into RAM, then loads `W` with
-the `start` address, sets `A=1`, and executes `BNZ` to start the
+the `start` address, and executes `JMP` to start the
 program.  After that, normal fetch/execute (`Steps`) takes over.
 
 ## Emulator logging
@@ -258,9 +269,11 @@ then a one-line disassembly of the action, then `a`, `W`, and the first
 
 ## Differences from architecture.md
 
-* The planned swap of the `rr`/`qqqq` fields of `LD`/`ST` ("for easier
-  decoding") is **not** reflected in the emulator: the register is in
-  bits 5-4 and the quick register number in bits 3-0.
-* `JMP` (unconditional jump) is not implemented; only `BNZ`.
+* The swap of the `rr`/`qqqq` fields of `LD`/`ST` ("for easier decoding") **is**
+  implemented: the opcodes are `10qqqqrr` and `11qqqqrr`.  (Programs and
+  IPL images assembled before this change use the old encoding and must be reassembled.)
+* `JMP` (unconditional jump) **is** implemented, as `$0C`; `BNZ` moved to `$0D`.
+  (`architecture.md` once suggested `JMP` as `$0D`.)  The two share the group `$0C`-`$0F`,
+  distinguished by bit 0 only.
 * `STOP` (opcode 0) is implemented as "any undefined instruction halts".
 * `DECA` and `DECW` are implemented but disabled unless `--enable-dec` is given.

@@ -53,10 +53,10 @@ address.  `stw`/`ldw` (3 quick regs) let you save a pointer and come back to it.
 
 | Macro | Expands to | Effect |
 |-------|-----------|--------|
-| `jump dest` | `setw dest; seta 1; bnz` | Unconditional jump (the CPU only has branch-if-A-nonzero). Clobbers `A`, `W`. |
+| `jump dest` | `setw dest; jmp` | Unconditional jump.  Clobbers `W` only (`A` is preserved). |
 | `dec1a` | `setb RowsBank; seth DecRow; mv a,l; mv m,a` | `A = A - 1` (mod 256) by table lookup, with no `DECA`.  Clobbers `W`; `A` is the result. |
-| `decrement1q_bnz q, dest` | `lda q; deca; sta q; setw dest; bnz` | Decrement the byte in quick `q`, then branch to `dest` if the **new value is not zero**. |
-| `decrement1m_bnz addr, dest` | `setw addr; mv m,a; deca; mv a,m; setw dest; bnz` | Same for a byte in memory. |
+| `decrement1q_bnz q, dest` | `lda q; dec1a; sta q; setw dest; bnz` | Decrement the byte in quick `q`, then branch to `dest` if the **new value is not zero**. |
+| `decrement1m_bnz addr, dest` | `fetch1a addr; dec1a; store1a addr; setw dest; bnz` | Same for a byte in memory. |
 
 Both use `dec1a` (below), a table lookup in `DecRow` from `lib2.owl`, so they do **not**
 need the optional `DECA` instruction or `--enable-dec`.  (They do need `lib2.owl`.)

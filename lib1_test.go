@@ -56,6 +56,16 @@ t_dec1a:
 	sta q2
 	fcb 0
 
+t_jump:
+	seta 7
+	jump t_jump_target
+	seta 9
+	sta q1
+	fcb 0
+t_jump_target:
+	sta q2
+	fcb 0
+
 t_misc:
 	setw $12345
 	stw q0
@@ -128,6 +138,12 @@ func TestLibMacros(t *testing.T) {
 	run("t_misc", func() {})
 	if vm.W() != 0x12345 || vm.ram[0] != 1 || vm.ram[1] != 0x23 || vm.ram[2] != 0x45 {
 		t.Errorf("stw/ldw: W=%x q=% x", vm.W(), vm.ram[:3])
+	}
+
+	// The jump macro uses JMP and does not clobber A.
+	run("t_jump", func() {})
+	if vm.ram[1] != 0 || vm.ram[2] != 7 {
+		t.Errorf("jump: q1=%d q2=%d", vm.ram[1], vm.ram[2])
 	}
 
 	// Decrement macros: these use DecRow, not the optional DECA/DECW

@@ -311,8 +311,7 @@ func (par *Parser) EvaluateExpr(fn *Func, ex *Expr) quick {
 				pf("  mv a,m")
 
 				pf("  setw %s.entry ; call the function", callname)
-				pf("  seta 1")
-				pf("  bnz")
+				pf("  jmp")
 				pf("return.%d:", serial)
 
 				pf("  setw %s.retval ; copy return value to quick %d", callname, q)
@@ -845,8 +844,7 @@ func (par *Parser) GenerateModule(modnum int) {
 		pf("%s.retsetb: setb 0", id)
 		pf("%s.retseth: seth 0", id)
 		pf("%s.retsetl: setl 0", id)
-		pf("            seta 1")
-		pf("            bnz")
+		pf("            jmp")
 		pf("%s.finished:", id)
 		pf(";")
 		pf(";")

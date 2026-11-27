@@ -66,8 +66,9 @@ The program counter is a 24-byte register.
 
 There is only one instruction to alter the program
 counter from its usual behavior of just incrementing.
-That is a BNZ (branch if accumulator A is not zero)
-instruction, that copies W to PC, but only if A is nonzero.
+That is a pair of instructions, JMP (jump always) and BNZ
+(branch if accumulator A is not zero), that copy W to PC.
+JMP does it always, and BNZ only if A is nonzero.
 
 ## Ram Divisions
 
@@ -127,29 +128,30 @@ The first is the source, and the later is the destination.
 e.g. `MV m,a` means "move the byte from memory (addressed
 by W) to the accumulator".
 
-### LD (10rrqqqq)
+### LD (10qqqqrr)
 
 Load one of the four primary registers (rr) from quick register (qqqq).
 The mnemonics for the opcodes include the primary register in the name,
 and take the quick register number as an argument.
 
-* `1000qqqq:  LDA`
-* `1001qqqq:  LDB`
-* `1010qqqq:  LDH`
-* `1011qqqq:  LDL`
+* `10qqqq00:  LDA`
+* `10qqqq01:  LDB`
+* `10qqqq10:  LDH`
+* `10qqqq11:  LDL`
 
-`/* Update: The rr and qqqq bits will be swapped for easier decoding */`
+The register bits `rr` are the two low bits of the opcode, in the same
+place as in the SET instructions and the destination field of MV, to simplify decoding.
 
-### ST (11rrqqqq)
+### ST (11qqqqrr)
 
 Store one of the four primary registers (rr) to quick register (qqqq).
 The mnemonics for the opcodes include the primary register in the name,
 and take the quick register number as an argument.
 
-* `1100qqqq:  STA`
-* `1101qqqq:  STB`
-* `1110qqqq:  STH`
-* `1111qqqq:  STL`
+* `11qqqq00:  STA`
+* `11qqqq01:  STB`
+* `11qqqq10:  STH`
+* `11qqqq11:  STL`
 
 ### SET (000001rr)
 
@@ -188,15 +190,18 @@ Decrement the W register by 1.  Notice that there is a ripple carry
 from L to H, and from H to B.
 A standard machine may not have this instruction.
 
-### BNZ (00001100)
+### JMP (000011x0) and BNZ (000011x1)
 
-Branch if A is not zero.  If any of the bits in A are set,
-copy the W register to the program counter.  That is where
-the next instruction will be fetched from.
+Opcodes 00001100 through 00001111 are decoded by the lowest bit only:
+the other bits (including bit 1) are ignored.
 
-`/* Update: The mnemonic might be renamed JNZ, jump if A is not zero */`
+* JMP (bit 0 is 0; the assembler uses 00001100): jump always.
+  Copy the W register to the program counter.  That is where
+  the next instruction will be fetched from.
+* BNZ (bit 0 is 1; the assembler uses 00001101): branch if A is not zero.
+  If any of the bits in A are set, copy the W register to the program counter.
 
-`/* Update: It may be trivial to add 00001101 JMP: jump always */`
+`/* Update: The BNZ mnemonic might be renamed JNZ, jump if A is not zero */`
 
 ### STOP (00000000) (optional instruction)
 

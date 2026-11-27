@@ -117,10 +117,11 @@ Each assembles to the machine opcode shown in [cpu.md](cpu.md).
 |----------|------|-------|--------|
 | `seta` `setb` `seth` `setl` | expr (8 bits) | 2 | `$04` `$05` `$06` `$07`, then the value |
 | `inca` `deca`* `incw` `decw`* | none | 1 | `$08` `$09` `$0A` `$0B` |
-| `bnz` | none | 1 | `$0C` |
+| `jmp` | none | 1 | `$0C` |
+| `bnz` | none | 1 | `$0D` |
 | `mv` | src, dst | 1 | `$40 + src*8 + dst` |
-| `lda` `ldb` `ldh` `ldl` | q (0-15) | 1 | `$80` `$90` `$A0` `$B0` + q |
-| `sta` `stb` `sth` `stl` | q (0-15) | 1 | `$C0` `$D0` `$E0` `$F0` + q |
+| `lda` `ldb` `ldh` `ldl` | q (0-15) | 1 | `$80 + 4*q + rr`, `rr` = 0, 1, 2, 3 |
+| `sta` `stb` `sth` `stl` | q (0-15) | 1 | `$C0 + 4*q + rr`, `rr` = 0, 1, 2, 3 |
 
 \* `deca` and `decw` are optional; see [below](#optional-instructions-enable-dec).
 
@@ -131,7 +132,8 @@ Notes:
 * The value for `set*` is silently truncated to 8 bits; the quick register
   number for `ld*`/`st*` is silently masked with 15.
 * There are no mnemonics for a NOP or STOP; use `mv a,a` and `fcb 0`.
-  There is no `jnz` or `jmp` opcode; use `bnz`, or the `jump` macro in `lib1.owl`.
+  `jmp` always jumps to `W`; `bnz` jumps to `W` only if `A != 0`.  The `jump` macro in
+  `lib1.owl` is `setw dest; jmp`.  There is no `jnz` mnemonic.
 
 ### Optional instructions (`--enable-dec`)
 
@@ -257,8 +259,8 @@ For every byte:
    (6 bytes) to point `W` at it; otherwise `incw` (2 bytes).
 2. `seta data` then `mv a,m` (4 bytes) to store it.
 
-Finally it appends: `seta 1; setb/seth/setl <start>`, and then four
-`bnz`s (the extra three are just for a tidy hex dump) to transfer control
+Finally it appends: `setb/seth/setl <start>`, and then four
+`jmp`s (the extra three are just for a tidy hex dump) to transfer control
 to the `start` label.  Each IPL step is a pair `(opcode, operand-or-0)`.
 
 ## Example

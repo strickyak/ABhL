@@ -168,11 +168,11 @@ func (vm *Vm) Execute() bool {
 				vm.b, vm.h, vm.l = BhlSplit(vm.W() - 1)
 				Log("    DECW becomes %x", vm.W())
 			}
-		case 0x0C: // BNZ
-			if r != 0 {
-				return false // undefined instructions
-			}
-			if vm.a == 0 {
+		case 0x0C: // JMP or BNZ ($0C-$0F): only the lowest bit matters; bit 1 is ignored.
+			if t&1 == 0 {
+				Log("    JMP ... jumping to %x", vm.W())
+				vm.pc = vm.W()
+			} else if vm.a == 0 {
 				Log("    BNZ (not taken)")
 			} else {
 				Log("    BNZ ... branching to %x", vm.W())
@@ -187,12 +187,12 @@ func (vm *Vm) Execute() bool {
 		Log("    MV value $%x from %s to %s", val, RegNames[from], RegNames[to])
 		vm.PutReg(to, val)
 	case 2: // LDr
-		to, addr := 3&(t>>4), 15&t
+		to, addr := 3&t, 15&(t>>2) // LD is 10qqqqrr
 		val := vm.ram[addr]
 		Log("    LD%s value $%x from addr $%x", RegNames[to], val, addr)
 		vm.PutReg(to, val)
 	case 3: // STr
-		from, addr := 3&(t>>4), 15&t
+		from, addr := 3&t, 15&(t>>2) // ST is 11qqqqrr
 		val := vm.GetReg(from)
 		Log("    ST%s value $%x to addr $%x", RegNames[from], val, addr)
 		vm.ram[addr] = val
